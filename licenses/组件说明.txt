@@ -1,0 +1,1 @@
+本包包含Python/Tcl/Tk运行时、CustomTkinter、Pillow、NumPy、OpenCV、PyCryptodome、psutil及Mono.Cecil辅助组件。保留运行依赖所附许可。InspectGameIL为本地只读元数据辅助工具。游戏及其原通信DLL不随此包分发，使用者自行提供自己的客户端。
