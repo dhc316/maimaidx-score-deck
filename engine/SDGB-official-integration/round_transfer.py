@@ -20,6 +20,9 @@ def context_data(cases):
     return legacy.base.core.prepare_context(native_context.context())
 
 def require_ready(job=None):
+    legacy.base.core.load_playlog_schema()
+    from bridge_assets import bundled_bridge
+    bundled_bridge()
     job=job or CURRENT_JOB
     if not job:raise ValueError('先在工作台校验并选择本轮曲目')
     cases=job['cases'];core.validate_cases(cases,job['track_seconds'],job.get('timing'));ctx=context_data(cases)

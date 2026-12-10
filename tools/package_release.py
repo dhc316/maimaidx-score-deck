@@ -16,7 +16,7 @@ def main():
     if output.exists():raise FileExistsError('Refusing to overwrite release: '+str(output))
     with tempfile.TemporaryDirectory(prefix='public-release-',dir=build) as tmp:
         root=Path(tmp)/name;root.mkdir()
-        for rel in ('README.md','SECURITY.md','release.json','启动软件.cmd','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
+        for rel in ('README.md','SECURITY.md','release.json','启动软件.cmd','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/SDGB-normal-play-adapter/user-playlog-schema.json','engine/bridge/PlayerQrBridge.exe','engine/bridge/manifest.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
             target=root/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(HOME/rel,target)
         for folder in ('engine/SDGB-official-integration','engine/SDGB-normal-play-adapter'):
             for source in (HOME/folder).glob('*.py'):shutil.copyfile(source,root/folder/source.name)
@@ -41,7 +41,7 @@ def main():
             assert z.testzip() is None and len(z.namelist())==len(files)
             for rel,digest in all_hashes.items():assert hashlib.sha256(z.read(name+'/'+rel)).hexdigest()==digest,rel
         temp.rename(output)
-    digest=sha(output);(outdir/'SHA256SUMS.txt').write_text(digest+'  '+output.name+'\n',encoding='ascii')
+    digest=sha(output)
     result=dict(version=version,archive=str(output),sha256=digest,bytes=output.stat().st_size,files=len(files),all_members_verified=True,configuration_included=False,game_client_included=False,network_requested=False)
     (build/'package-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf8');print(json.dumps(result,ensure_ascii=False,indent=2));return 0
 if __name__=='__main__':raise SystemExit(main())

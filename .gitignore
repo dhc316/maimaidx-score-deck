@@ -29,6 +29,7 @@ venv/
 /dist/
 /程序/
 /_internal/
+/engine/bridge/
 *.zip
 *.exe
 *.dll

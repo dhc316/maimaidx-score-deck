@@ -1,7 +1,6 @@
 """Fresh-install acceptance, on disposable copies only; network is disabled."""
 import copy,json,socket,sys,tempfile,traceback
 from pathlib import Path
-from PIL import ImageGrab
 from unittest.mock import patch
 import runtime as rt
 
@@ -35,9 +34,13 @@ def run_smoke(app):
         with patch.object(app,'toast') as toast:app.check_connection();assert toast.called
         assert not s.busy and not ATTEMPTS
         results['unconfigured_checks_do_not_crash_or_connect']=True
-        app.update_idletasks();app.lift();app.update()
+        app.update_idletasks();app.update()
         out=rt.HOME/'build';out.mkdir(exist_ok=True)
-        ImageGrab.grab(bbox=(app.winfo_rootx(),app.winfo_rooty(),app.winfo_rootx()+app.winfo_width(),app.winfo_rooty()+app.winfo_height())).save(out/(prefix+'-factory-start.png'))
+        def capture(name):
+            if '--capture-ui' in sys.argv:
+                from PIL import ImageGrab
+                app.lift();app.update();ImageGrab.grab(bbox=(app.winfo_rootx(),app.winfo_rooty(),app.winfo_rootx()+app.winfo_width(),app.winfo_rooty()+app.winfo_height())).save(out/(prefix+'-'+name+'.png'))
+        capture('factory-start')
         # Local fixture is synthetic; no game, login, QR, or captured player input.
         with tempfile.TemporaryDirectory(prefix='factory-fixture-',dir=out) as tmp:
             package=Path(tmp);(package/'Sinmai_Data/Managed').mkdir(parents=True)
@@ -76,7 +79,7 @@ def run_smoke(app):
             app.show_page('help');app.update();helptext=app.help_view._textbox.get('1.0','end')
             assert '第1步：打开软件' in helptext and '第9步：查看结果和保存草稿' in helptext and '留空按0计算' in helptext
             assert not any(word in helptext for word in ('开发','修复','交接','旧版','空白不会自动当成0'))
-            ImageGrab.grab(bbox=(app.winfo_rootx(),app.winfo_rooty(),app.winfo_rootx()+app.winfo_width(),app.winfo_rooty()+app.winfo_height())).save(out/(prefix+'-user-guide.png'))
+            capture('user-guide')
             results['usage_steps_rendered_without_development_history']=True
             s.config.update(wait_mode='custom',round_seconds=137)
             for mode,count in [('single',1),('three',3)]:

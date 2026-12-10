@@ -261,7 +261,7 @@ class DeskService:
         return decode_login_image(path)
     def selfcheck(self):
         result=[]
-        for label,path in [('原生曲库',rt.ENGINE/'music-catalog.json'),('原生静态数据表',rt.CORE/'native-tables.json'),('机台配置',rt.ENGINE/'private/config/cabinet_profiles.json')]:result.append(dict(name=label,ok=path.is_file(),path=str(path)))
+        for label,path in [('原生曲库',rt.ENGINE/'music-catalog.json'),('原生静态数据表',rt.CORE/'native-tables.json'),('成绩字段结构',rt.CORE/'user-playlog-schema.json'),('预编译扫码组件',rt.ENGINE.parent/'bridge/manifest.json'),('机台配置',rt.ENGINE/'private/config/cabinet_profiles.json')]:result.append(dict(name=label,ok=path.is_file(),path=str(path)))
         result.append(dict(name='游戏资源',ok=bool(self.config.get('game_package')) and (Path(self.config['game_package'])/'config_common.json').is_file(),path=self.config.get('game_package') or '尚未配置：请选择自己的游戏Package目录'))
         try:
             if not self.config.get('game_package'):raise ValueError('尚未配置游戏资源目录；公开包不附带游戏或通信参数')

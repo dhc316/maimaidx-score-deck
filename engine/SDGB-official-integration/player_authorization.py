@@ -65,22 +65,8 @@ def prepare_bridge():
         target = stage / name
         if not target.exists() or sha(target.read_bytes()) != expected:
             shutil.copy2(source, target)
-    source = ROOT / 'PlayerQrBridge.cs'
-    program = stage / 'PlayerQrBridge.exe'
-    stamp = stage / 'PlayerQrBridge.source-sha256'
-    digest = sha(source.read_bytes())
-    if not program.exists() or not stamp.exists() or stamp.read_text() != digest:
-        compiler = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-        command = [str(compiler), '/nologo', '/utf8output', '/platform:x64', '/r:System.Web.Extensions.dll',
-                   '/out:' + str(program), str(source)]
-        result = subprocess.run(command, cwd=stage, capture_output=True, encoding='utf-8', errors='replace', timeout=30)
-        (ROOT / 'evidence/player-bridge-build.json').write_text(json.dumps(dict(
-            command=command, source_sha256=digest, exit_code=result.returncode,
-            stdout=result.stdout, stderr=result.stderr, target_library_executed=False), ensure_ascii=False, indent=2), encoding='utf-8')
-        if result.returncode:
-            raise ValueError('原通信库适配程序编译失败；没有发送玩家验证请求')
-        stamp.write_text(digest)
-    return program
+    from bridge_assets import prepare_executable
+    return prepare_executable()
 
 
 def decode_login_image(path):

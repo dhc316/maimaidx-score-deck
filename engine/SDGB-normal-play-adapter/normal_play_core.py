@@ -103,6 +103,12 @@ def dates(unix):
     value=datetime.fromtimestamp(unix,timezone.utc)
     return value.strftime('%Y-%m-%d'),value.strftime('%Y-%m-%d %H:%M:%S')+'.0'
 
+def load_playlog_schema():
+    try:schema=json.loads((ROOT/'user-playlog-schema.json').read_text(encoding='utf8'))
+    except (OSError,ValueError) as error:raise ValueError('缺少或无法读取成绩结构文件user-playlog-schema.json，请完整解压新版软件；未提交成绩') from error
+    if not isinstance(schema,dict) or len(schema)!=110 or not {'userId','musicId','level','trackNo','achievement','comboStatus'}<=set(schema) or any(kind not in ('int','str','bool') for kind in schema.values()):raise ValueError('成绩结构文件不完整或类型不受支持；未提交成绩')
+    return schema
+
 def build_normal(base, snapshot, case, machine, ctx, uid, login_id, login_time, play_time, random_value):
     """base is the fresh V3 server-backed body; no old request is replayed."""
     s=spec(case);music,level,achievement,dx,photo,notes=s['music'],s['level'],s['achievement'],s['dx'],s['photo'],s['notes']
@@ -123,7 +129,7 @@ def build_normal(base, snapshot, case, machine, ctx, uid, login_id, login_time, 
         p[name]=profile[name]+1
     p.update(totals);p['lastLoginDate']=dates(login_time)[1];p['lastPlayDate']=dates(play_time)[1]
     nodes['userRatingList']=[new_rating]
-    schema=json.loads((ROOT/'user-playlog-schema.json').read_text(encoding='utf-8'))
+    schema=load_playlog_schema()
     log={}
     # Explicit solo/no-VS/no-special-mode choices, NOT copied from another user's log.
     for k in ('vsMode','vsStatus','vsUserRating','vsUserAchievement','vsUserGradeRank','vsRank','maxSync','totalSync','extNum1','extNum2','extNum4'):log[k]=0
