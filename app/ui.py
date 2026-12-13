@@ -8,6 +8,7 @@ import runtime as rt
 from service import DeskService,NOTES,JUDGES,DIFFICULTIES,RANKS,chart_kind,ROUND_WAIT_SECONDS,COMBO_LABELS,SYNC_LABELS,SYNC_CHOICES,sync_code,normalize_numeric_inputs
 from scrolling import ScrollRouter
 from markdown_view import render_markdown
+from round_modes import ROUND_MODES,MAX_TRACKS,track_count,mode_label,mode_from_label,slot_labels,round_hint
 
 ctk.set_appearance_mode('light')
 BG='#F3F6FB';WHITE='#FFFFFF';INK='#18263E';MUTED='#7A879B';LINE='#E4EAF3';BLUE='#4565F5';NAV='#15243E';GREEN='#169979';RED='#D8536B';AMBER='#B37B27'
@@ -29,7 +30,7 @@ def tree(parent,columns,widths):
 class DeskApp(ctk.CTk):
     def __init__(self,demo=False):
         super().__init__();self.demo=demo;self.service=DeskService();self.current=None;self.current_level=2;self.draft_id=None;self.pending_payload=None;self.review_window=None;self.fields={};self.judges={};self.page='work';self._refresh_pending=None
-        self.slots=[{}, {}, {}];self.active_slot=0;self.round_mode=tk.StringVar(value='three')
+        self.slots=[{} for _ in range(MAX_TRACKS)];self.active_slot=0;self.round_mode=tk.StringVar(value='three')
         self.title('舞萌成绩管理台 · ScoreDesk '+self.service.config['version'])
         scale=getattr(self,'_get_window_scaling',lambda:1)();width=min(1440,int((self.winfo_screenwidth()-70)/scale));height=min(940,int((self.winfo_screenheight()-115)/scale))
         self.geometry('%dx%d'%(width,height));self.minsize(min(1000,width),min(640,height));self.configure(fg_color=BG)
@@ -72,10 +73,11 @@ class DeskApp(ctk.CTk):
         page=self._new_page('work');page.grid_columnconfigure(0,weight=1);page.grid_rowconfigure(0,weight=1)
         form=ctk.CTkScrollableFrame(page,fg_color='transparent',corner_radius=0);form.grid(row=0,column=0,sticky='nsew',padx=(0,17));form.grid_columnconfigure(0,weight=1);self.work_scroll=form
         roundbar=card(form);roundbar.grid(row=0,column=0,sticky='ew',pady=(0,14))
-        label(roundbar,'本轮曲目 · 每首独立录入',16,True).pack(anchor='w',padx=20,pady=(16,8))
-        self.mode_selector=ctk.CTkSegmentedButton(roundbar,values=['标准三曲','单首'],command=self.change_mode,font=font(12),selected_color=BLUE);self.mode_selector.pack(fill='x',padx=20,pady=5);self.mode_selector.set('标准三曲')
+        toolbar=ctk.CTkFrame(roundbar,fg_color='transparent');toolbar.pack(fill='x',padx=20,pady=(16,8))
+        label(toolbar,'本轮曲目 · 每首独立录入',16,True).pack(side='left');self.image_import_button=button(toolbar,'识别成绩图',self.recognize_image,primary=True,width=125);self.image_import_button.pack(side='right')
+        self.mode_selector=ctk.CTkSegmentedButton(roundbar,values=['标准三曲','四首','单首'],command=self.change_mode,font=font(12),selected_color=BLUE);self.mode_selector.pack(fill='x',padx=20,pady=5);self.mode_selector.set('标准三曲')
         self.slot_selector=ctk.CTkSegmentedButton(roundbar,values=['第1首','第2首','第3首'],command=self.switch_slot,font=font(12),selected_color=BLUE);self.slot_selector.pack(fill='x',padx=20,pady=8);self.slot_selector.set('第1首')
-        self.round_hint=label(roundbar,'切换首数会保留各自内容；三首可选择不同曲目、难度和成绩。',11,color=MUTED,justify='left',wraplength=660);self.round_hint.pack(anchor='w',padx=20,pady=(0,14))
+        self.round_hint=label(roundbar,round_hint('three'),11,color=MUTED,justify='left',wraplength=660);self.round_hint.pack(anchor='w',padx=20,pady=(0,14))
         song=card(form);song.grid(row=1,column=0,sticky='ew',pady=(0,14));song.grid_columnconfigure(0,weight=1)
         label(song,'01  选择谱面',15,True).grid(row=0,column=0,sticky='w',padx=20,pady=(18,10));button(song,'搜索曲目',self.song_dialog,primary=True,width=120).grid(row=0,column=1,padx=20,pady=(18,10))
         self.song_title=label(song,'选择需要补录的曲目',21,True);self.song_title.grid(row=1,column=0,columnspan=2,sticky='w',padx=20,pady=3)
@@ -136,17 +138,17 @@ class DeskApp(ctk.CTk):
                 self.player_count.set('1');self.fields['max_sync'].set('');self.fields['total_sync'].set('')
         self.schedule_validation()
     def round_payload(self):
-        self.slots[self.active_slot]=copy.deepcopy(self.payload());count=1 if self.round_mode.get()=='single' else 3
+        self.slots[self.active_slot]=copy.deepcopy(self.payload());count=track_count(self.round_mode.get())
         return dict(format='SDGBScoreDesk.round/2',mode=self.round_mode.get(),title=' / '.join(p.get('title') or '未填写' for p in self.slots[:count]),tracks=copy.deepcopy(self.slots[:count]))
     def switch_slot(self,name):
         target=int(name[1])-1
         if target==self.active_slot:return
         self.slots[self.active_slot]=copy.deepcopy(self.payload());self.active_slot=target;self._apply_track(self.slots[target]);self.slot_selector.set(name)
     def change_mode(self,name):
-        self.slots[self.active_slot]=copy.deepcopy(self.payload());self.round_mode.set('single' if name=='单首' else 'three')
-        if self.round_mode.get()=='single':self.active_slot=0;self._apply_track(self.slots[0])
-        self.slot_selector.configure(values=['第1首'] if self.round_mode.get()=='single' else ['第1首','第2首','第3首']);self.slot_selector.set('第%d首'%(self.active_slot+1))
-        self.round_hint.configure(text='单首：仅提交第1首，其余两首编辑内容保留。' if self.round_mode.get()=='single' else '三首独立录入，按第1→第2→第3首顺序结算。');self.schedule_validation()
+        self.slots[self.active_slot]=copy.deepcopy(self.payload());self.round_mode.set(mode_from_label(name))
+        if self.active_slot>=track_count(self.round_mode.get()):self.active_slot=0;self._apply_track(self.slots[0])
+        self.slot_selector.configure(values=slot_labels(self.round_mode.get()));self.slot_selector.set('第%d首'%(self.active_slot+1))
+        self.round_hint.configure(text=round_hint(self.round_mode.get()));self.schedule_validation()
     def update_validation(self):
         self._refresh_pending=None;errors,m=self.service.validate(self.payload());self.rank_label.configure(text=m['rank']);self.summary_song.configure(text=self.current['title'] if self.current else '尚未选择曲目');self.summary_diff.configure(text='%s  ·  ID %s'%(DIFFICULTIES[self.current_level],self.current['music_id']) if self.current else '请选择谱面')
         if self.current and chart_kind(self.current)=='宴':self.summary_diff.configure(text='宴谱（仅浏览） · ID '+str(self.current['music_id']))
@@ -239,7 +241,7 @@ class DeskApp(ctk.CTk):
         self.custom_wait_entry=ctk.CTkEntry(custom,textvariable=self.custom_wait,width=140,height=38,font=font(14),placeholder_text='整数秒');self.custom_wait_entry.pack(side='left');label(custom,'秒',12,color=MUTED).pack(side='left',padx=10)
         self.custom_wait_menu=ctk.CTkOptionMenu(custom,values=['%d秒'%s for s in ROUND_WAIT_SECONDS],command=lambda v:self.custom_wait.set(v.removesuffix('秒')),font=font(13),fg_color=BLUE,height=38,width=180);self.custom_wait_menu.set('快捷选择（30秒一档）');self.custom_wait_menu.pack(side='left',padx=8)
         self.custom_wait.trace_add('write',lambda *_:self.pace.set('custom'))
-        label(pace,'支持手动输入1～600整数秒；快捷档位30～600秒。\n从登录成功起算，读取资料和确认时间也计入；三曲总时长不会因取整缩短。',11,color=MUTED,justify='left',wraplength=760).pack(anchor='w',padx=55,pady=(0,8))
+        label(pace,'支持手动输入1～600整数秒；快捷档位30～600秒。\n从登录成功起算，读取资料和确认时间也计入；整轮总时长不会因取整缩短。',11,color=MUTED,justify='left',wraplength=760).pack(anchor='w',padx=55,pady=(0,8))
         button(pace,'保存等待设置',self.save_settings,width=150).pack(anchor='w',padx=24,pady=(10,20))
         paths=card(scroll);paths.pack(fill='x',pady=(0,15));label(paths,'游戏资源（首次使用必须配置）',18,True).pack(anchor='w',padx=24,pady=(20,8))
         self.game_path_label=label(paths,self.service.config['game_package'] or '未配置：公开包不包含游戏资源或本机路径',12,color=MUTED,justify='left',wraplength=720);self.game_path_label.pack(anchor='w',padx=24,pady=10)
@@ -300,10 +302,14 @@ class DeskApp(ctk.CTk):
     def attach_material(self):
         path=filedialog.askopenfilename(parent=self,title='选择成绩结算截图（不是登录码）',filetypes=[('图片','*.png *.jpg *.jpeg *.webp')])
         if path:self.material=path;self.material_label.configure(text='结算截图：'+Path(path).name)
+    def recognize_image(self):
+        if self.service.busy:self.toast('任务进行中，请先等待或取消准备。');return
+        from image_import import ScoreImageDialog
+        ScoreImageDialog(self)
     def apply_payload(self,p):
         if isinstance(p,dict) and isinstance(p.get('tracks'),list):
-            if p.get('mode') not in ('single','three') or len(p['tracks'])!=(1 if p.get('mode')=='single' else 3):raise ValueError('整轮草稿的模式/首数不匹配')
-            self.slots=copy.deepcopy(p['tracks'])+[{}]*(3-len(p['tracks']));self.active_slot=0;self.round_mode.set(p['mode']);name='单首' if p['mode']=='single' else '标准三曲';self.mode_selector.set(name);self.slot_selector.configure(values=['第1首'] if p['mode']=='single' else ['第1首','第2首','第3首']);self.slot_selector.set('第1首');self._apply_track(self.slots[0]);self.round_hint.configure(text='单首：仅提交第1首，其余内容保留。' if p['mode']=='single' else '三首独立录入，按1→2→3顺序结算。')
+            if len(p['tracks'])!=track_count(p.get('mode')):raise ValueError('整轮草稿的模式/首数不匹配')
+            self.slots=copy.deepcopy(p['tracks'])+[{} for _ in range(MAX_TRACKS-len(p['tracks']))];self.active_slot=0;self.round_mode.set(p['mode']);self.mode_selector.set(mode_label(p['mode']));self.slot_selector.configure(values=slot_labels(p['mode']));self.slot_selector.set('第1首');self._apply_track(self.slots[0]);self.round_hint.configure(text=round_hint(p['mode']))
         else:self._apply_track(p)
     def _apply_track(self,p):
         row=self.service.by_id.get(int(p.get('packet_music_id') or 0))
@@ -325,7 +331,7 @@ class DeskApp(ctk.CTk):
     def clear(self):
         if self.service.busy:self.toast('任务进行中，请先等待或取消准备。');return
         self.current=None;self.current_level=2;self.draft_id=None;self.song_title.configure(text='选择需要补录的曲目');self.song_info.configure(text='支持曲名 / 曲目ID / 动画ID搜索。');self.apply_payload({})
-    def save_draft(self):self.draft_id=self.service.store.save_draft(self.round_payload(),self.draft_id);self.toast('整轮草稿已保存，包含每首独立数据和单/三曲模式。')
+    def save_draft(self):self.draft_id=self.service.store.save_draft(self.round_payload(),self.draft_id);self.toast('整轮草稿已保存，包含每首独立数据和单首/三曲/四首模式。')
     def import_draft(self):
         path=filedialog.askopenfilename(parent=self,title='导入成绩草稿',filetypes=[('JSON','*.json')])
         if path:
@@ -340,7 +346,7 @@ class DeskApp(ctk.CTk):
         try:p=self.round_payload();summary=self.service.local_round_preview(p)
         except Exception as e:self.toast(str(e),error=True);return
         self.pending_payload=p;win=ctk.CTkToplevel(self);win.title('本地整轮预览 · 尚未联网');win.geometry('740x650');win.transient(self);win.grab_set();win.configure(fg_color=BG)
-        c=card(win);c.pack(fill='both',expand=True,padx=22,pady=22);label(c,'单首预览' if p['mode']=='single' else '三首整轮预览',24,True).pack(anchor='w',padx=25,pady=(22,8))
+        c=card(win);c.pack(fill='both',expand=True,padx=22,pady=22);label(c,mode_label(p['mode'])+'整轮预览',24,True).pack(anchor='w',padx=25,pady=(22,8))
         j=summary['job'];lines=['机台：'+j['machine']['name'],'账号：'+j['account']['name']+' '+j['account_mask'],'']
         for i,track in enumerate(p['tracks'],1):
             _,m=self.service.validate(track);lines.append('%d. %s / %s / ID%s\n    %s%% · DX%s · %s / %s'%(i,track['title'],DIFFICULTIES[track['difficulty_index']],track['packet_music_id'],track['achievement'],track['dx_score'],COMBO_LABELS.get(m['combo_status'],'无'),SYNC_LABELS[m['sync_status']]))
@@ -374,7 +380,7 @@ class DeskApp(ctk.CTk):
     def review(self,s):
         win=ctk.CTkToplevel(self);self.review_window=win;win.title('最终差分确认 · 确认后仅提交一次');win.geometry('760x650');win.transient(self);win.grab_set();win.configure(fg_color=BG)
         label(win,'请核对整轮官服差分',23,True).pack(anchor='w',padx=27,pady=(25,6));label(win,s['account_alias']+' '+s['user_mask']+' / 官方昵称：'+str(s.get('official_name','')),13,color=MUTED).pack(anchor='w',padx=27,pady=(0,10))
-        lines=['机台：'+s['machine_alias']+' / 官服门店：'+str(s['official_store']),'模式：'+('单首' if len(s['tracks'])==1 else '标准三曲'),'']
+        lines=['机台：'+s['machine_alias']+' / 官服门店：'+str(s['official_store']),'模式：'+{1:'单首',3:'标准三曲',4:'四首'}[len(s['tracks'])],'']
         previous=s.get('previous_attempts',{})
         if previous.get('count') or previous.get('historical_confirmed_success'):
             lines+=['【手动重试确认】此前同账号/同成绩/同模式有%d条提交记录。'%previous.get('count',0),*['  %s · %s秒/轨'%(r['state'],r.get('track_seconds','未知')) for r in previous.get('recent',[])]]

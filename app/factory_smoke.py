@@ -28,8 +28,12 @@ def run_smoke(app):
         results['blank_scores_and_judgments']=True
         assert app.help_view._textbox.tag_ranges('h1')
         results['help_rich_text']=True
-        assert app.mode_selector.cget('values')==['标准三曲','单首'] and not hasattr(app,'repeat_button')
+        assert app.mode_selector.cget('values')==['标准三曲','四首','单首'] and not hasattr(app,'repeat_button')
+        assert app.image_import_button.cget('text')=='识别成绩图'
         results['formal_modes_preserved']=True
+        from score_image import _engine
+        assert _engine().cfg.EngineConfig.onnxruntime.use_cuda is False
+        results['bundled_ocr_models_load_offline_on_cpu']=True
         assert len(s.selfcheck())>3
         with patch.object(app,'toast') as toast:app.check_connection();assert toast.called
         assert not s.busy and not ATTEMPTS
@@ -76,13 +80,31 @@ def run_smoke(app):
             assert app.combo_badge_label.cget('text')=='AP+' and not s.validate(app.payload())[0]
             assert sum(v.get()=='' for v in app.judges.values())==24 and app.fields['fast'].get()==app.fields['late'].get()==''
             results['blank_ui_inputs_calculate_without_being_filled']=True
+            tracks=[]
+            for i in range(4):
+                track=copy.deepcopy(p);track['fast']=str(i+1);tracks.append(track)
+            app.apply_payload(dict(mode='four',tracks=tracks));assert len(app.slot_selector.cget('values'))==4
+            app.switch_slot('第4首');assert app.fields['fast'].get()=='4'
+            app.change_mode('单首');assert app.fields['fast'].get()=='1'
+            app.change_mode('标准三曲');app.change_mode('四首');app.switch_slot('第4首');assert app.fields['fast'].get()=='4'
+            saved=app.round_payload();assert len(saved['tracks'])==4
+            app.apply_payload(saved);assert app.round_payload()['tracks']==saved['tracks']
+            results['four_slot_switching_and_draft_roundtrip']=True
+            from image_import import ScoreImageDialog
+            from score_image import import_payload
+            recognized=dict(fields=dict(achievement='101.0000',dx_score=notes*3,max_combo=notes,fast=9,late=0),per_note_type_judges=copy.deepcopy(p['per_note_type_judges']))
+            chart=dict(title=row['title'],packet_music_id=row['music_id'],difficulty_index=meta['level'])
+            before_slots=copy.deepcopy(app.slots);dialog=ScoreImageDialog(app);dialog.result=recognized;dialog.path='synthetic-material.png';dialog.choices={'test':chart};dialog.chart_menu.configure(values=['test']);dialog.chart_menu.set('test');dialog.apply()
+            assert app.fields['fast'].get()=='9' and not app.confirm.get()
+            assert app.slots[1:]==before_slots[1:]
+            results['ocr_dialog_import_replaces_only_current_slot_and_unchecks_confirmation']=True
             app.show_page('help');app.update();helptext=app.help_view._textbox.get('1.0','end')
             assert '第1步：打开软件' in helptext and '第9步：查看结果和保存草稿' in helptext and '留空按0计算' in helptext
             assert not any(word in helptext for word in ('开发','修复','交接','旧版','空白不会自动当成0'))
             capture('user-guide')
             results['usage_steps_rendered_without_development_history']=True
             s.config.update(wait_mode='custom',round_seconds=137)
-            for mode,count in [('single',1),('three',3)]:
+            for mode,count in [('single',1),('three',3),('four',4)]:
                 payload=dict(mode=mode,tracks=[copy.deepcopy(p) for _ in range(count)])
                 job=s.build_round(payload,persist=False);assert len(job['cases'])==count and sum(job['timing']['track_intervals'])==137
                 preview=s.local_round_preview(payload);assert preview['previous_attempts']['count']==0

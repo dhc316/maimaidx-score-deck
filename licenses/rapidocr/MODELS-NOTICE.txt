@@ -1,0 +1,5 @@
+RapidOCR 3.9.2: https://github.com/RapidAI/RapidOCR
+Bundled PP-OCRv6 detection/recognition and PP-OCRv2 orientation ONNX models are derived from PaddleOCR/PaddlePaddle models.
+PaddleOCR project: https://github.com/PaddlePaddle/PaddleOCR
+Copyright (c) PaddlePaddle Authors and RapidOCR contributors. Apache License 2.0; see included licenses.
+Models run locally with ONNX Runtime CPU; no cloud OCR service is used.

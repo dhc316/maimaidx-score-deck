@@ -53,7 +53,7 @@ def duration_for_music(package,music_id):
     return duration_from_xml(package,xml,music_id)
 
 def adaptive_plan(durations):
-    if len(durations) not in (1,3):raise ValueError('自适应计时需要1或3首曲目')
+    if len(durations) not in (1,3,4):raise ValueError('自适应计时需要1、3或4首曲目')
     offset=Fraction(0);previous=0;intervals=[]
     for d in durations:
         if type(d.get('sample_count')) is not int or type(d.get('sample_rate')) is not int or d['sample_count']<=0 or d['sample_rate']<=0:raise ValueError('自适应计时缺少真实音频样本元数据')

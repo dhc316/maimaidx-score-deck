@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal,InvalidOperation
 from pathlib import Path
 import runtime as rt
+from round_modes import track_count
 from result_badges import COMBO_LABELS,SYNC_LABELS,SYNC_CHOICES,combo_status,sync_details,sync_code,validate_sync_combo
 
 NOTES=('tap','hold','slide','touch','break');JUDGES=('critical_perfect','perfect','great','good','miss')
@@ -101,9 +102,9 @@ class DeskService:
         return dict(track_seconds=None,round_seconds=timing['round_seconds'],timing=timing)
     def build_round(self,payload,persist=True):
         if not isinstance(payload,dict):raise ValueError('整轮草稿格式不正确')
-        mode=payload.get('mode');count=1 if mode=='single' else 3 if mode=='three' else 0
+        mode=payload.get('mode');count=track_count(mode)
         tracks=payload.get('tracks')
-        if not count or not isinstance(tracks,list) or len(tracks)!=count:raise ValueError('请选择标准三曲或单首，并完整录入相应曲目')
+        if not isinstance(tracks,list) or len(tracks)!=count:raise ValueError('请完整录入所选模式的%d首曲目'%count)
         cases=[];paths=[];adaptive=self.config.get('wait_mode')=='adaptive'
         for i,p in enumerate(tracks,1):
             try:case,path=self.build_case(p,persist=False,track_seconds=150)

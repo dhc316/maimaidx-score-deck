@@ -3,9 +3,19 @@ from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import runtime as rt
-IS_ENGINE_CLI='--engine-cli' in sys.argv
+IS_ENGINE_CLI='--engine-cli' in sys.argv or '--recognize-score' in sys.argv
 
 def main():
+    if '--recognize-score' in sys.argv:
+        import json
+        from score_image import recognize
+        source=sys.argv[sys.argv.index('--recognize-score')+1]
+        catalog=json.loads((rt.ENGINE/'music-catalog.json').read_text(encoding='utf8'))
+        result=recognize(source,catalog)
+        if '--output' in sys.argv:
+            rt.atomic_json(Path(sys.argv[sys.argv.index('--output')+1]),result)
+        else:print(json.dumps(result,ensure_ascii=False))
+        return
     if '--factory-test' in sys.argv:
         from factory_smoke import block_network
         block_network()
@@ -25,6 +35,7 @@ def main():
         if ctypes.get_last_error()==183:
             ctypes.windll.user32.MessageBoxW(0,'软件已经运行，请切换到已有的舞萌成绩管理台窗口。','舞萌成绩管理台',64);return
     app=DeskApp(demo='--demo' in sys.argv or '--factory-test' in sys.argv)
+    if '--factory-test' in sys.argv and '--capture-ui' not in sys.argv:app.withdraw()
     try:app.iconbitmap(str(rt.HOME/'assets/scoredesk.ico'))
     except Exception:pass
     if '--smoke-test' in sys.argv or '--factory-test' in sys.argv:
