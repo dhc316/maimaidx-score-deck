@@ -137,6 +137,63 @@ def _table(tokens):
     return matrix, warnings
 
 
+def _header(tokens, lines, catalog, result_y):
+    """Munet header: Japanese suffixes need no space; titles may wrap."""
+    header = [line for line in lines if line['cy'] < result_y - line['h'] * .6]
+    suffix = None
+    for i, line in enumerate(header):
+        # OCR often yields オーバーライドDX, or a separate last line マDX.
+        match = re.fullmatch(r'(.*?)\s*(STD|DX)\s*', line['text'], re.I)
+        if match:
+            suffix = (i, line, match)
+            break
+    title_options, kind = [], None
+    title_line = suffix[1] if suffix else None
+    if suffix:
+        index, line, match = suffix
+        kind = match[2].upper()
+        prefix = match[1].strip()
+        title_options.append(prefix)
+        # Join only nearby, same-column title lines, not the artist below it.
+        previous_y = line['cy']
+        for previous in reversed(header[max(0, index - 4):index]):
+            if re.fullmatch(r'(?:ID\s*[:：]?\s*)?\d+', previous['text'], re.I):
+                break
+            if (previous_y - previous['cy'] > max(line['h'], previous['h']) * 2.1
+                    or abs(previous['x'] - line['x']) > line['h'] * 2
+                    or previous['h'] < line['h'] * .65):
+                break
+            prefix = previous['text'] + prefix
+            title_options.append(prefix)
+            previous_y = previous['cy']
+    known_ids = {int(row['music_id']) for row in catalog}
+    known_ids.update(int(row['movie_id']) for row in catalog if row.get('movie_id') is not None)
+    ids = []
+    for token in tokens:
+        if token['cy'] >= result_y - token['h']:
+            continue
+        match = re.fullmatch(r'(?:ID\s*[:：]?\s*)?(\d{1,6})', token['text'], re.I)
+        if not match or int(match[1]) not in known_ids:
+            continue
+        if title_line and (token['cy'] >= title_line['cy'] or abs(token['x'] - title_line['x']) > max(title_line['h'] * 4, 50)):
+            continue
+        ids.append(int(match[1]))
+    display_id = ids[0] if len(set(ids)) == 1 else None
+    if not title_options:
+        # Keep ID independently even when the STD/DX text itself is unreadable.
+        title_options = [line['text'] for line in header
+                         if line['h'] >= max((x['h'] for x in header), default=0) * .8
+                         and not re.fullmatch(r'\d+', line['text'])]
+    pool = [row for row in catalog if not row.get('disable')
+            and (not kind or kind == ('DX' if int(row['music_id']) >= 10000 else 'STD'))
+            and (display_id is None or display_id in (int(row['music_id']), row.get('movie_id')))]
+    def similarity(text):
+        key = compact(text)
+        return max((SequenceMatcher(None, key, compact(row['title'])).ratio() for row in pool), default=0)
+    title = max(title_options, key=similarity, default='')
+    return title, kind, display_id
+
+
 def _matches(catalog, title, display_id, kind, level, notes):
     candidates = []
     title_key = compact(title)
@@ -162,12 +219,30 @@ def _matches(catalog, title, display_id, kind, level, notes):
                 label='%s / %s / %s / ID%s · %s物量' % (row['title'], row_kind, LEVELS[index], row['music_id'], chart['maxNotes']),
                 score=round(4 * exact_title + 3 * exact_id + 2 * notes_match + level_match + similarity, 5),
                 exact=exact_title or exact_id, notes_match=notes_match, level_match=level_match,
+                id_match=exact_id, title_match=exact_title, title_similarity=round(similarity, 5),
                 id_title_conflict=bool(title_key and exact_id and not exact_title and similarity < .65)))
     candidates.sort(key=lambda c: c['score'], reverse=True)
-    valid = [c for c in candidates if c['exact'] and not c['id_title_conflict']
-             and (level is None or c['level_match']) and (notes is None or c['notes_match'])
+    valid = [c for c in candidates
+             if (level is None or c['level_match']) and (notes is None or c['notes_match'])
              and (level is not None or notes is not None)]
-    return candidates[:16], valid[0] if len(valid) == 1 else None
+    by_id = [c for c in valid if c['id_match']]
+    by_title = [c for c in valid if c['title_match']]
+    chosen, source = None, ''
+    identity = lambda c: (c['packet_music_id'], c['difficulty_index'])
+    if len(by_id) == 1:
+        # A garbled Japanese OCR title must not invalidate an otherwise unique
+        # ID/type/notes match. But two positive, conflicting identities need review.
+        if not by_title or all(identity(c) == identity(by_id[0]) for c in by_title):
+            chosen, source = by_id[0], '曲目ID、谱面类型及物量'
+    elif not by_id and len(by_title) == 1:
+        chosen, source = by_title[0], '曲名及谱面物量'
+    if not chosen and not by_id and not by_title and kind and notes is not None:
+        close = sorted((c for c in valid if c['title_similarity'] >= .84), key=lambda c: c['title_similarity'], reverse=True)
+        if close and (len(close) == 1 or close[0]['title_similarity'] - close[1]['title_similarity'] >= .12):
+            chosen, source = close[0], '曲库近似曲名、类型及物量'
+    if chosen:
+        chosen = dict(chosen, matched_by=source)
+    return candidates[:16], chosen
 
 
 def parse_tokens(rows, catalog=()):
@@ -185,16 +260,8 @@ def parse_tokens(rows, catalog=()):
         if badges:
             info['combo_badge'] = badges[0].upper()
     result_y = info.get('result_y', float('inf'))
-    title, kind, display_id, level = '', None, None, None
-    for line in lines:
-        match = re.match(r'^(.+?)\s+(STD|DX)\s*$', line['text'], re.I)
-        if match and line['cy'] < result_y:
-            title, kind = match[1].strip(), match[2].upper()
-            ids = [t for t in tokens if re.fullmatch(r'\d{1,6}', t['text']) and t['cy'] < line['cy']
-                   and line['cy'] - t['cy'] < line['h'] * 3 and t['x'] >= line['x'] - line['h']]
-            if ids:
-                display_id = int(max(ids, key=lambda t: t['cy'])['text'])
-            break
+    title, kind, display_id = _header(tokens, lines, catalog, result_y)
+    level = None
     for token in tokens:
         word = normalize(token['text']).upper().replace(' ', '')
         if word in ('BASIC', 'ADVANCED', 'EXPERT', 'MASTER', 'RE:MASTER', 'REMASTER', 'EXP'):
@@ -244,6 +311,8 @@ def parse_tokens(rows, catalog=()):
                 difficulty_source='图中文字' if level is not None else '物量与曲库唯一匹配' if match else '未确定')
     if not match:
         warnings.append('曲目或难度未唯一确定，请在下拉框选择谱面，或填入后手动选曲')
+    elif match['title_similarity'] < 1:
+        warnings.append('OCR曲名不完整或有错字，已按%s匹配为“%s”，请核对' % (match['matched_by'], match['title']))
     if missing:
         warnings.append('有%d个数值未识别；不会用其他列的数字顶替，请核对并补全' % len(missing))
     return dict(fields=fields, per_note_type_judges=matrix, info=info, warnings=list(dict.fromkeys(warnings)),
@@ -284,7 +353,8 @@ def describe(result):
     fields, info, match = result['fields'], result['info'], result.get('match')
     lines = ['本地识别 · 不联网、不提交', '',
              '谱面：' + (match['label'] if match else (info.get('title') or '未确定')),
-             '难度来源：' + info['difficulty_source'], '',
+             '难度来源：' + info['difficulty_source'],
+             '匹配依据：' + (match.get('matched_by', '本地曲库') if match else '等待核对'), '',
              '达成率：%s%%    DX：%s / %s' % (fields.get('achievement', '未识别'), fields.get('dx_score', '未识别'), info.get('dx_max', '—')),
              'FAST：%s    LATE：%s    Max Combo：%s' % (fields.get('fast', '未识别'), fields.get('late', '未识别'), fields.get('max_combo', '未识别')),
              '', '判定表（CP / PERFECT / GREAT / GOOD / MISS）']
