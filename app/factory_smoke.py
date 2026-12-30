@@ -7,8 +7,8 @@ import runtime as rt
 ATTEMPTS=[]
 def block_network():
     def reject(*args,**kw):
-        ATTEMPTS.append('blocked');raise AssertionError('Factory test must remain offline')
-    socket.socket.connect=reject;socket.socket.connect_ex=reject;socket.getaddrinfo=reject
+        ATTEMPTS.append(dict(stack=traceback.format_stack(limit=8)));raise AssertionError('Factory test must remain offline')
+    socket.socket.connect=reject;socket.socket.connect_ex=reject;socket.getaddrinfo=reject;socket.socket.listen=reject
 
 def run_smoke(app):
     results={};prefix='frozen' if getattr(sys,'frozen',False) else 'source'
@@ -36,15 +36,40 @@ def run_smoke(app):
         results['bundled_ocr_models_load_offline_on_cpu']=True
         assert len(s.selfcheck())>3
         with patch.object(app,'toast') as toast:app.check_connection();assert toast.called
-        assert not s.busy and not ATTEMPTS
+        assert not s.busy and not ATTEMPTS,ATTEMPTS
         results['unconfigured_checks_do_not_crash_or_connect']=True
         app.update_idletasks();app.update()
         out=rt.HOME/'build';out.mkdir(exist_ok=True)
         def capture(name):
             if '--capture-ui' in sys.argv:
-                from PIL import ImageGrab
-                app.lift();app.update();ImageGrab.grab(bbox=(app.winfo_rootx(),app.winfo_rooty(),app.winfo_rootx()+app.winfo_width(),app.winfo_rooty()+app.winfo_height())).save(out/(prefix+'-'+name+'.png'))
+                # Render only this test window; never grab another foreground app.
+                import ctypes
+                from ctypes import wintypes
+                from PIL import Image
+                app.update_idletasks();user=ctypes.windll.user32;gdi=ctypes.windll.gdi32
+                user.GetParent.restype=wintypes.HWND;user.GetParent.argtypes=[wintypes.HWND]
+                user.GetWindowDC.restype=wintypes.HDC;user.GetWindowDC.argtypes=[wintypes.HWND]
+                user.GetWindowRect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
+                user.PrintWindow.argtypes=[wintypes.HWND,wintypes.HDC,wintypes.UINT];user.ReleaseDC.argtypes=[wintypes.HWND,wintypes.HDC]
+                gdi.CreateCompatibleDC.restype=wintypes.HDC;gdi.CreateCompatibleDC.argtypes=[wintypes.HDC]
+                gdi.CreateCompatibleBitmap.restype=wintypes.HBITMAP;gdi.CreateCompatibleBitmap.argtypes=[wintypes.HDC,ctypes.c_int,ctypes.c_int]
+                gdi.SelectObject.restype=wintypes.HANDLE;gdi.SelectObject.argtypes=[wintypes.HDC,wintypes.HANDLE]
+                gdi.GetDIBits.argtypes=[wintypes.HDC,wintypes.HBITMAP,wintypes.UINT,wintypes.UINT,ctypes.c_void_p,ctypes.c_void_p,wintypes.UINT]
+                gdi.DeleteObject.argtypes=[wintypes.HANDLE];gdi.DeleteDC.argtypes=[wintypes.HDC]
+                hwnd=user.GetParent(app.winfo_id());rect=wintypes.RECT();user.GetWindowRect(hwnd,ctypes.byref(rect));w=rect.right-rect.left;h=rect.bottom-rect.top
+                dc=user.GetWindowDC(hwnd);memory=gdi.CreateCompatibleDC(dc);bitmap=gdi.CreateCompatibleBitmap(dc,w,h);old=gdi.SelectObject(memory,bitmap)
+                class Header(ctypes.Structure):_fields_=[('size',wintypes.DWORD),('width',wintypes.LONG),('height',wintypes.LONG),('planes',wintypes.WORD),('bits',wintypes.WORD),('compression',wintypes.DWORD),('imageSize',wintypes.DWORD),('x',wintypes.LONG),('y',wintypes.LONG),('used',wintypes.DWORD),('important',wintypes.DWORD)]
+                try:
+                    assert user.PrintWindow(hwnd,memory,2),'PrintWindow failed'
+                    header=Header(ctypes.sizeof(Header),w,-h,1,32,0,0,0,0,0,0);raw=ctypes.create_string_buffer(w*h*4)
+                    assert gdi.GetDIBits(memory,bitmap,0,h,raw,ctypes.byref(header),0)
+                    Image.frombuffer('RGB',(w,h),raw,'raw','BGRX',0,1).save(out/(prefix+'-'+name+'.png'))
+                finally:gdi.SelectObject(memory,old);gdi.DeleteObject(bitmap);gdi.DeleteDC(memory);user.ReleaseDC(hwnd,dc)
         capture('factory-start')
+        from archive_smoke import run_archive_smoke
+        results['archive_checks']=run_archive_smoke(app,capture)
+        from account_smoke import run_account_smoke,run_account_configured_smoke
+        results['account_tool_checks']=run_account_smoke(app,capture)
         # Local fixture is synthetic; no game, login, QR, or captured player input.
         with tempfile.TemporaryDirectory(prefix='factory-fixture-',dir=out) as tmp:
             package=Path(tmp);(package/'Sinmai_Data/Managed').mkdir(parents=True)
@@ -56,6 +81,7 @@ def run_smoke(app):
                 app.save_profile('machine');app.account_name.set('Local test account');app.save_profile('account')
             assert len(r.data['machines'])==len(r.data['accounts'])==1 and r.selected()['expected_user_id'] is None
             results['first_machine_and_account_can_be_added']=True
+            results['account_tool_configured_checks']=run_account_configured_smoke(app,capture)
             import official_allnet,official_game_readonly,player_authorization
             alternate=package/'alternate';(alternate/'Sinmai_Data/Managed').mkdir(parents=True)
             (alternate/'config_common.json').write_text('{}');(alternate/'Sinmai_Data/Managed/Assembly-CSharp.dll').write_bytes(b'local-fixture')

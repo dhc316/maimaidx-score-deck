@@ -52,8 +52,11 @@ def offline_plan(case):
     if case.get('sync_status',0) or case.get('player_num',1)!=1:
         from result_badges import sync_details
         identity['sync_result']=sync_details(case)
-    rank = case.get('score_rank', 12)
-    if type(rank) is not int or not 0 <= rank <= 15:
+    rank_thresholds = (0, 500000, 600000, 700000, 750000, 800000, 900000, 940000,
+                       970000, 980000, 990000, 995000, 1000000, 1005000)
+    raw_rank = case.get('score_rank')
+    rank = max(i for i, v in enumerate(rank_thresholds) if int(amount) >= v) if raw_rank is None or raw_rank == '' else raw_rank
+    if type(rank) is not int or not 0 <= rank <= 13:
         raise ValueError('评级超出范围')
     return dict(mode=MODE, musicId=music, level=level, achievement=int(amount),
                 deluxscoreMax=case['dx_score'], scoreRank=rank,

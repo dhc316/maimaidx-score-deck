@@ -135,34 +135,46 @@ def apply_once(session,job,review,notify,cancel,bind,directory=None):
     encrypted_write(path,record)
     return dict(state=record['state'],score_upload_succeeded=bool(verification and verification['score_upload_succeeded']),full_readback_verified=bool(verification and verification['full_readback_verified']),score_upload_attempted=True,return_code=reply.get('returnCode') if reply else None,save_response=safe_response(reply),normal_logout_response=safe_response(record.get('normal_logout',{}).get('receipt')),verification=verification,protected_record=str(path),experiment=False,track_count=count,previous_attempt_count=previous['count'],manual_retry=bool(previous['count'] or previous['historical_confirmed_success']))
 
+def _is_game_running():
+    import psutil
+    for proc in psutil.process_iter(['name']):
+        try:
+            info=getattr(proc,'info',None)
+            name=info.get('name') if isinstance(info,dict) else proc.name()
+        except (psutil.NoSuchProcess,psutil.AccessDenied,psutil.ZombieProcess):continue
+        if isinstance(name,str) and name.lower()=='sinmai.exe':return True
+    return False
+
 def run_transfer(job,qr,consent,review,notify=lambda text:None,cancel=lambda:False,bind=lambda uid,name:None):
     global CURRENT_JOB
     from player_authorization import exchange,protect
-    import psutil
     if consent is not True or not callable(review):raise ValueError('需要本人授权及最终差分确认')
-    CURRENT_JOB=copy.deepcopy(job);require_ready(job)
-    expected=job.get('expected_user_id')
-    if any(p.name().lower()=='sinmai.exe' for p in psutil.process_iter()):raise ValueError('请先正常退出游戏；未消耗登录码')
-    context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(90)
-    if cancel():raise ValueError('已取消，未交换登录码')
-    notify('使用新鲜登录码进行正常认证；尚未写入……')
-    auth=exchange(qr,True,preflight_revision=MODE);path=Path(auth['protected_record']);secret=json.loads(protect(path.read_bytes(),decrypt=True))
-    with path.with_suffix('.used').open('x',encoding='utf8') as f:f.write('Consumed once by ScoreDesk configurable round.\n')
-    if secret.get('selected_profile')!='cabinet-2' or (expected and secret.get('user_id')!=expected):raise ValueError('扫码身份与所选账号绑定不一致；未登录或上传')
-    session=legacy.NormalFinishSession(OfficialRpc(context),context,budget,secret['user_id'],secret['token']);report=dict(mode=MODE,experiment=False,track_count=len(job['cases']),user_mask='…'+str(secret['user_id'])[-4:],score_upload_succeeded=False,score_upload_attempted=False)
+    CURRENT_JOB=copy.deepcopy(job)
     try:
-        with session:
-            session.start(True)
-            # The code's original ten-minute authentication window is unchanged.
-            # Only after UserLogin=1: a finite operation deadline for the active game.
-            duration=sum(core.intervals_for(job['cases'],job['track_seconds'],job.get('timing')))
-            session.budget=OperationBudget(time.time()+max(900,duration+360))
-            report['qr_expiry_unchanged']=budget.expires_utc
-            report.update(apply_once(session,job,review,notify,cancel,bind))
-    except Exception as e:report.update(state='STOPPED_WITH_ERROR',error_type=type(e).__name__,error=str(e))
+        require_ready(job)
+        expected=job.get('expected_user_id')
+        if _is_game_running():raise ValueError('请先正常退出游戏；未消耗登录码')
+        context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(90)
+        if cancel():raise ValueError('已取消，未交换登录码')
+        notify('使用新鲜登录码进行正常认证；尚未写入……')
+        auth=exchange(qr,True,preflight_revision=MODE);path=Path(auth['protected_record']);secret=json.loads(protect(path.read_bytes(),decrypt=True))
+        with path.with_suffix('.used').open('x',encoding='utf8') as f:f.write('Consumed once by ScoreDesk configurable round.\n')
+        if secret.get('selected_profile')!='cabinet-2' or (expected and secret.get('user_id')!=expected):raise ValueError('扫码身份与所选账号绑定不一致；未登录或上传')
+        session=legacy.NormalFinishSession(OfficialRpc(context),context,budget,secret['user_id'],secret['token']);report=dict(mode=MODE,experiment=False,track_count=len(job['cases']),user_mask='…'+str(secret['user_id'])[-4:],score_upload_succeeded=False,score_upload_attempted=False)
+        try:
+            with session:
+                session.start(True)
+                # The code's original ten-minute authentication window is unchanged.
+                # Only after UserLogin=1: a finite operation deadline for the active game.
+                duration=sum(core.intervals_for(job['cases'],job['track_seconds'],job.get('timing')))
+                session.budget=OperationBudget(time.time()+max(900,duration+360))
+                report['qr_expiry_unchanged']=budget.expires_utc
+                report.update(apply_once(session,job,review,notify,cancel,bind))
+        except Exception as e:report.update(state='STOPPED_WITH_ERROR',error_type=type(e).__name__,error=str(e))
+        finally:
+            report.update(logout_confirmed=session.state=='CLOSED',normal_logout_confirmed=session.normal_logout_confirmed,session_state=session.state,rpc_events=session.rpc.events)
+            report['score_upload_attempted']=any(e['api']==API and e['request_sent'] for e in session.rpc.events)
+            out=ROOT/'evidence'/('scoredesk-round-'+uuid.uuid4().hex+'.json');out.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');report['public_evidence']=str(out)
+        return report
     finally:
-        report.update(logout_confirmed=session.state=='CLOSED',normal_logout_confirmed=session.normal_logout_confirmed,session_state=session.state,rpc_events=session.rpc.events)
-        report['score_upload_attempted']=any(e['api']==API and e['request_sent'] for e in session.rpc.events)
-        out=ROOT/'evidence'/('scoredesk-round-'+uuid.uuid4().hex+'.json');out.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');report['public_evidence']=str(out)
         CURRENT_JOB=None
-    return report

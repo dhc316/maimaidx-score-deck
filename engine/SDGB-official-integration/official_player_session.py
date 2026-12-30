@@ -117,8 +117,12 @@ class MachineContext:
                    region_name=fields.get('region_name0'), country=fields.get('country'))
 
 
-def wire_components(api, payload, user_id, context, key, iv, salt, score_update=None):
+def wire_components(api, payload, user_id, context, key, iv, salt, score_update=None, ticket_update=None):
+    if score_update is not None and ticket_update is not None:
+        raise ValueError('一次请求只能使用一种已确认的写入方案')
     if api == 'UpsertUserAllApi':
+        if ticket_update is not None:
+            raise ValueError('票券写入方案不能用于完整存档接口')
         from score_transfer import PreparedBestUpdate
         from profile_transfer import PreparedProfileUpdate
         from standalone_transfer_v3 import PreparedServerSnapshotUpdate
@@ -126,8 +130,17 @@ def wire_components(api, payload, user_id, context, key, iv, salt, score_update=
         if not isinstance(score_update, (PreparedBestUpdate, PreparedProfileUpdate, PreparedServerSnapshotUpdate, PreparedNormalPlay)):
             raise ValueError('写接口仅允许已实现、冻结并本人确认的单次方案')
         score_update.validate_wire(api, payload, user_id)
+    elif api == 'UpsertUserChargelogApi':
+        if score_update is not None:
+            raise ValueError('完整存档写入方案不能用于票券接口')
+        from ticket_transfer import PreparedTicketGrant
+        if not isinstance(ticket_update, PreparedTicketGrant):
+            raise ValueError('票券写入仅允许已冻结并本人确认的单次方案')
+        ticket_update.validate_wire(api, payload, user_id)
     elif api not in READ_APIS | SESSION_APIS:
-        raise ValueError('此传输入口仅允许已实现的读取和会话接口；不开放任意写接口')
+        raise ValueError('此传输入口仅允许已实现的读取、会话和受控写入接口；不开放任意写接口')
+    elif ticket_update is not None:
+        raise ValueError('票券写入方案不能用于只读或会话接口')
     if api != 'GetGameSettingApi' and user_id is None:
         raise ValueError('玩家接口必须明确绑定本次已验证的玩家身份')
     if user_id is not None and (type(user_id) is not int or user_id <= 0
@@ -153,10 +166,10 @@ class OfficialRpc:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.events = []
 
-    def call(self, api, payload, user_id=None, budget=None, cleanup=False, score_update=None):
+    def call(self, api, payload, user_id=None, budget=None, cleanup=False, score_update=None, ticket_update=None):
         if budget is not None and not cleanup:
             budget.require(5)
-        origin, path, headers, wire = wire_components(api, payload, user_id, self.context, self.key, self.iv, self.salt, score_update)
+        origin, path, headers, wire = wire_components(api, payload, user_id, self.context, self.key, self.iv, self.salt, score_update, ticket_update)
         url = f'https://{origin.netloc}{path}'
         cookie_request = Request(url)
         self.cookies.add_cookie_header(cookie_request)
@@ -229,11 +242,14 @@ class OfficialRpc:
 
 
 class PlayerSession:
-    def __init__(self, rpc, context, budget, user_id, token):
+    def __init__(self, rpc, context, budget, user_id, token, logout_type=5):
         if type(user_id) is not int or user_id <= 0 or not token:
             raise ValueError('缺少真实玩家身份或验证材料')
+        if type(logout_type) is not int or logout_type not in (1, 2, 3, 4, 5):
+            raise ValueError('退出类型无效')
         self.rpc, self.context, self.budget = rpc, context, budget
         self.user_id, self.token = user_id, token
+        self.logout_type = logout_type
         self.state = 'NOT_STARTED'
         self.login_id = None
         self.login_date_time = None
@@ -295,6 +311,9 @@ class PlayerSession:
         self.login_id = response.get('loginId')
         if type(self.login_id) is not int or self.login_id <= 0:
             raise ProtocolError('登录响应缺少服务器生成的 loginId；不构造替代编号')
+        returned_login_time = response.get('loginDateTime')
+        if type(returned_login_time) is int and returned_login_time > 0:
+            self.login_date_time = returned_login_time
         if isinstance(response.get('token'), str) and response['token']:
             self.token = response['token']
         return response
@@ -332,7 +351,7 @@ class PlayerSession:
         try:
             result = self.rpc.call('UserLogoutApi', dict(userId=self.user_id, accessCode='',
                      regionId=self.context.region_id, placeId=self.context.place_id,
-                     clientId=self.context.client_id, loginDateTime=self.login_date_time, type=5),
+                     clientId=self.context.client_id, loginDateTime=self.login_date_time, type=self.logout_type),
                      self.user_id, self.budget, cleanup=True)
         except Exception:
             self.state = 'LOGOUT_UNCONFIRMED'

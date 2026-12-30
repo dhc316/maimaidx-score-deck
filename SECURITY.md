@@ -3,7 +3,7 @@
 ## 不要公开提交这些内容
 
 - 登录二维码、密码、Token、Cookie、完整玩家ID、卡号或机台序号。
-- studio.json、data目录、数据库、日志、引擎private/evidence/stage目录及私人备份。
+- studio.json、data目录、数据库、日志（含 data/account-tool 与 engine/evidence/account-ticket-*）、引擎private/evidence/stage目录及私人备份。
 - 游戏原软件、原通信DLL、密钥、授权文件或未获允许再分发的资源。
 
 提交问题时只提供已脱敏的报错、软件版本和复现步骤。使用“导出脱敏回执”后也应自行检查再分享，截图请遮挡账号、机台及本机路径。不要将尚有效的二维码放入公开Issue。

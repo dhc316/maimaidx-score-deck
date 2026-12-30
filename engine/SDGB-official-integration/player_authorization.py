@@ -100,6 +100,8 @@ def exchange(qr, consent, *, preflight_revision=None):
         from normal_play_transfer_v4 import require_ready
     elif preflight_revision == 'SCOREDESK_ROUND_V2':
         from round_transfer import require_ready
+    elif preflight_revision == 'ACCOUNT_TICKET_V2':
+        from ticket_transfer import require_ready
     else:
         raise ValueError('未知独立程序修订；没有交换登录码')
     require_ready()
@@ -132,7 +134,7 @@ def exchange(qr, consent, *, preflight_revision=None):
         raise ValueError('原通信库没有返回有效结果；请使用新二维码，不自动重试') from None
     if result.returncode or value.get('ok') is not True:
         error = value.get('error_code', value.get('stage', 'unknown'))
-        raise ValueError(f'玩家二维码验证未成功，状态 {error}；没有启动游戏会话或上传成绩')
+        raise ValueError(f'玩家二维码验证未成功，状态 {error}；没有启动游戏会话或执行写入')
     if type(value.get('user_id')) is not int or value['user_id'] <= 0 or not isinstance(value.get('token'), str) or not value['token']:
         raise ValueError('玩家响应缺少真实身份或会话材料；不视为成功')
     session = datetime.now(CHINA).strftime('%Y%m%d-%H%M%S-player-') + uuid.uuid4().hex[:8]

@@ -37,7 +37,7 @@ class DeskApp(ctk.CTk):
         self._style();self.grid_columnconfigure(1,weight=1);self.grid_rowconfigure(0,weight=1)
         self._sidebar();self.shell=ctk.CTkFrame(self,fg_color=BG,corner_radius=0);self.shell.grid(row=0,column=1,sticky='nsew');self.shell.grid_columnconfigure(0,weight=1);self.shell.grid_rowconfigure(1,weight=1)
         self._header();self.content=ctk.CTkFrame(self.shell,fg_color='transparent');self.content.grid(row=1,column=0,sticky='nsew',padx=26,pady=(0,20));self.content.grid_rowconfigure(0,weight=1);self.content.grid_columnconfigure(0,weight=1)
-        self.pages={};self._work();self._library();self._history();self._settings();self._help();self.show_page('work' if self.service.profiles.active_machine() and self.service.profiles.active_account() and self.service.config.get('game_package') else 'settings')
+        self.pages={};self._work();self._library();self._account();self._archive();self._history();self._settings();self._help();self.show_page('work' if self.service.profiles.active_machine() and self.service.profiles.active_account() and self.service.config.get('game_package') else 'settings')
         self.scroll_router=ScrollRouter(self)
         self.protocol('WM_DELETE_WINDOW',self.close);self.after(100,self.poll);self.after(150,self.update_validation)
     def _style(self):
@@ -46,7 +46,7 @@ class DeskApp(ctk.CTk):
         side=ctk.CTkFrame(self,width=208,corner_radius=0,fg_color=NAV);side.grid(row=0,column=0,sticky='ns');side.grid_propagate(False)
         label(side,'SD',30,True,WHITE).pack(anchor='w',padx=27,pady=(28,0));label(side,'SCORE DESK',12,True,'#8FA4CB').pack(anchor='w',padx=28);label(side,'舞萌成绩管理台',15,True,'#E5ECFA').pack(anchor='w',padx=27,pady=(4,32))
         self.nav={}
-        for key,text in [('work','＋   成绩工作台'),('library','▦   本地曲目库'),('history','◷   历史与草稿'),('settings','⚙   设备与设置'),('help','?   使用说明')]:
+        for key,text in [('work','＋   成绩工作台'),('library','▦   本地曲目库'),('account','◈   实际账号工具'),('archive','▤   存档中心'),('history','◷   历史与草稿'),('settings','⚙   设备与设置'),('help','?   使用说明')]:
             b=ctk.CTkButton(side,text=text,command=lambda k=key:self.show_page(k),anchor='w',height=47,corner_radius=8,font=font(14),fg_color='transparent',hover_color='#253956',text_color='#9FB0CC');b.pack(fill='x',padx=16,pady=4);self.nav[key]=b
         bottom=ctk.CTkFrame(side,fg_color='#1D304F',corner_radius=10);bottom.pack(side='bottom',fill='x',padx=18,pady=23)
         label(bottom,'●  本机数据存储',12,True,'#B9C8E2').pack(anchor='w',padx=14,pady=(13,2));label(bottom,'v'+self.service.config['version']+'  ·  非官方工具',10,color='#8498B9').pack(anchor='w',padx=14,pady=(0,13))
@@ -61,10 +61,29 @@ class DeskApp(ctk.CTk):
     def show_page(self,key):
         if key not in self.pages:return
         self.pages[key].tkraise();self.page=key
-        titles={'work':('成绩工作台','曲目选择 / 判定录入 / 差分确认'),'library':('本地曲目库','本机资源目录 · 曲名、曲目ID、动画ID、艺术家均可搜索'),'history':('历史与草稿','区分成绩成功、资料未知与未实际提交；保留审计记录'),'settings':('设备与设置','本地自检不联网。连接测试只在你明确点击后执行。'),'help':('使用说明','功能边界、完整操作流程与失败处理')}
+        titles={'work':('成绩工作台','曲目选择 / 判定录入 / 差分确认'),'library':('本地曲目库','本机资源目录 · 曲名、曲目ID、动画ID、艺术家均可搜索'),'account':('实际账号工具','独立于成绩上传 / 正常扫码、确认后单次写入票券并回读'),'archive':('存档中心','独立本地档案 / 资料浏览 / 票券与解锁管理'),'history':('历史与草稿','区分成绩成功、资料未知与未实际提交；保留审计记录'),'settings':('设备与设置','本地自检不联网。连接测试只在你明确点击后执行。'),'help':('使用说明','功能边界、完整操作流程与失败处理')}
         self.heading.configure(text=titles[key][0]);self.subheading.configure(text=titles[key][1])
         for k,b in self.nav.items():b.configure(fg_color=BLUE if k==key else 'transparent',text_color=WHITE if k==key else '#9FB0CC')
         if key=='history':self.refresh_history()
+        if key=='account' and getattr(self,'account_page',None) is not None:self.account_page.refresh()
+    def _account(self):
+        from account_ui import AccountToolPage
+        page=self._new_page('account');page.grid_columnconfigure(0,weight=1);page.grid_rowconfigure(0,weight=1)
+        try:self.account_page=AccountToolPage(page,self);self.account_page.grid(row=0,column=0,sticky='nsew')
+        except Exception as error:
+            for child in page.winfo_children():child.destroy()
+            self.account_page=None
+            label(page,'实际账号工具暂时无法打开',23,True,RED).pack(anchor='w',padx=24,pady=(30,12))
+            label(page,'账号工具初始化失败，不影响成绩工作台和本地存档。\n请保留 data/account-tool 文件夹并重启软件。\n\n'+str(error),12,wraplength=800,justify='left').pack(anchor='w',padx=24)
+    def _archive(self):
+        from archive_ui import ArchivePage
+        page=self._new_page('archive');page.grid_columnconfigure(0,weight=1);page.grid_rowconfigure(0,weight=1)
+        try:self.archive_page=ArchivePage(page,self);self.archive_page.grid(row=0,column=0,sticky='nsew')
+        except Exception as error:
+            for child in page.winfo_children():child.destroy()
+            self.archive_page=None
+            label(page,'存档中心暂时无法打开',23,True,RED).pack(anchor='w',padx=24,pady=(30,12))
+            label(page,'本地存档初始化失败，不影响其他功能。\n请保留 data/archive 文件夹并重启软件。\n\n'+str(error),12,wraplength=800,justify='left').pack(anchor='w',padx=24)
     def _field(self,parent,key,title,row,col,placeholder=''):
         box=ctk.CTkFrame(parent,fg_color='transparent');box.grid(row=row,column=col,sticky='ew',padx=8,pady=9);parent.grid_columnconfigure(col,weight=1)
         label(box,title,11,color=MUTED).pack(anchor='w',pady=(0,6));v=tk.StringVar();self.fields[key]=v
@@ -425,8 +444,14 @@ class DeskApp(ctk.CTk):
     def toast(self,message,error=False):
         win=ctk.CTkToplevel(self);win.title('提示' if not error else '需要处理');win.geometry('620x230');win.transient(self);win.configure(fg_color=BG);label(win,'需要核对' if error else '提示',20,True,RED if error else BLUE).pack(anchor='w',padx=25,pady=(20,8));label(win,str(message),12,color=INK,wraplength=565,justify='left').pack(anchor='w',padx=25,pady=(0,10));button(win,'知道了',win.destroy,primary=True,width=100).pack(anchor='e',padx=25,pady=8)
     def close(self):
-        if self.service.busy:
-            if self.service.writing:messagebox.showinfo('等待回执','写入已开始，请等待回执、正常退出及回读；不要强行关闭。',parent=self)
-            elif messagebox.askyesno('任务进行中','请求取消准备并正常退出？\n请等待任务结束后再关闭。',parent=self,default='no'):self.cancel()
+        account_busy=bool(getattr(getattr(self,'account_page',None),'controller',None) and self.account_page.controller.busy)
+        if self.service.busy or account_busy:
+            if self.service.writing or (account_busy and (self.account_page.controller.writing or self.account_page.controller.committed)):
+                messagebox.showinfo('等待回执','写入已开始，请等待回执、回读、正常退出和结果返回；不要强行关闭。',parent=self)
+            elif messagebox.askyesno('任务进行中','请求取消当前准备并正常退出？\n请等待任务结束后再关闭。',parent=self,default='no'):
+                if self.service.busy:self.cancel()
+                if account_busy:
+                    try:self.account_page.controller.cancel()
+                    except Exception as e:messagebox.showinfo('请稍候',str(e),parent=self)
         else:self.destroy()
 

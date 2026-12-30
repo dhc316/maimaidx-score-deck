@@ -9,8 +9,13 @@ DEFAULT_PHOTO={name:[0]*5 for name in ('tap','hold','slide','touch','break')}
 PHOTO=DEFAULT_PHOTO
 JUDGES=('CriticalPerfect','Perfect','Great','Good','Miss')
 JUDGE_KEYS=('critical_perfect','perfect','great','good','miss')
+RANK_THRESHOLDS=(0,500000,600000,700000,750000,800000,900000,940000,970000,980000,990000,995000,1000000,1005000)
+CLEAR_ACHIEVEMENT=800000
 DEFAULT_MUSIC=0;DEFAULT_LEVEL=0;DEFAULT_ACHIEVEMENT=0;DEFAULT_DX=0
 MUSIC=DEFAULT_MUSIC;LEVEL=DEFAULT_LEVEL;ACHIEVEMENT=DEFAULT_ACHIEVEMENT;DX=DEFAULT_DX
+
+def score_rank_for(achievement):
+    return max(i for i,threshold in enumerate(RANK_THRESHOLDS) if achievement>=threshold)
 
 def spec(case):
     """Chart + result specification for one simulated play, built from the case.
@@ -33,13 +38,13 @@ def spec(case):
         achievement=int(round(float(case['achievement'])*10000))
         dx=int(case.get('dx_score',DEFAULT_DX))
         raw_rank=case.get('score_rank')
-        rank=12 if raw_rank is None or raw_rank=='' else int(raw_rank)
+        rank=score_rank_for(achievement) if raw_rank is None or raw_rank=='' else int(raw_rank)
     except (TypeError,ValueError) as error:raise ValueError('曲目/难度/成绩字段不合法：'+str(error))
     if not 0<=music<=10**9:raise ValueError('musicId 超范围')
     if not 0<=level<=9:raise ValueError('难度索引超范围')
     if not 0<=achievement<=1010000:raise ValueError('达成率超范围')
     if dx<0:raise ValueError('DX分不能为负')
-    if not 0<=rank<=15:raise ValueError('评级超范围')
+    if not 0<=rank<=13:raise ValueError('评级超范围')
     notes=int(case.get('max_combo_total',0)) or sum(sum(v) for v in photo.values())
     if notes<=0:raise ValueError('谱面物量未知')
     result=dict(music=music,level=level,achievement=achievement,dx=dx,photo=photo,score_rank=rank,sync=sync_details(case),notes=notes,target=(music,level))
@@ -163,7 +168,7 @@ def build_normal(base, snapshot, case, machine, ctx, uid, login_id, login_time, 
       loginDate=login_time-machine.timezone_offset,playDate=day,userPlayDate=full,type=ctx['catalog'][(music,level)]['notesType'],musicId=music,level=level,trackNo=1,playerNum=sync['player_num'],maxSync=sync['max_sync'],totalSync=sync['total_sync'],
       achievement=achievement,deluxscore=dx,scoreRank=s['score_rank'],maxCombo=case['max_combo'],totalCombo=case['max_combo_total'],
       isCriticalDisp=ctx['critical'][disp],isFastLateDisp=True,fastCount=case['fast'],lateCount=case['late'],
-      isAchieveNewRecord=achievement>old['achievement'],isDeluxscoreNewRecord=dx>old['deluxscoreMax'],comboStatus=current_combo,syncStatus=sync['sync_status'],isClear=True,
+      isAchieveNewRecord=achievement>old['achievement'],isDeluxscoreNewRecord=dx>old['deluxscoreMax'],comboStatus=current_combo,syncStatus=sync['sync_status'],isClear=achievement>=CLEAR_ACHIEVEMENT,
       beforeRating=profile['musicRating'],afterRating=totals['musicRating'],beforeGrade=0,afterGrade=0,afterGradeRank=snapshot['rating']['userRating']['udemae']['classValue'],
       beforeDeluxRating=profile['playerRating'],afterDeluxRating=totals['playerRating'],playMode=0,trialPlayAchievement=-1)
     if set(log)!=set(schema):raise ValueError('逐曲字段不完整：missing='+str(sorted(set(schema)-set(log)))+' extra='+str(sorted(set(log)-set(schema))))
