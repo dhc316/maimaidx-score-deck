@@ -49,15 +49,27 @@ class ProfileRegistry:
         d=json.loads(protect(path.read_bytes(),decrypt=True));uid=d.get('user_id')
         if type(uid) is not int or uid<=0:raise ValueError('身份绑定格式异常')
         return d
+    def increment_machine_count(self,profile_id,delta=1):
+        if type(delta) is not int or delta<=0:raise ValueError('计数增量需为正整数')
+        for row in self.data['machines']:
+            if row['id']==profile_id:
+                row['runtime_base_count']=max(0,int(row.get('runtime_base_count',0)))+delta
+                rt.atomic_json(self.path,self.data)
+                return row['runtime_base_count']
+        return None
     def bind(self,account_id,user_id,official_name):
         from player_authorization import protect
         account=next(x for x in self.data['accounts'] if x['id']==account_id);old=self.binding(account)
         if old and old['user_id']!=user_id:raise ValueError('扫码身份与所选账号绑定不一致')
-        if old:return
         if type(user_id) is not int or user_id<=0:raise ValueError('服务端玩家ID无效')
+        clean_official=str(official_name or '').strip()
+        if old:
+            if not clean_official or clean_official==str(old.get('official_name') or ''):return
         p=rt.DATA/'account-bindings'/(account_id+'.dpapi');p.parent.mkdir(parents=True,exist_ok=True)
-        p.write_bytes(protect(json.dumps(dict(user_id=user_id,official_name=official_name,source='Normal UserLogin + UID-verified profile'),ensure_ascii=False).encode('utf8')))
-        account['binding']='local';rt.atomic_json(self.path,self.data)
+        record=dict(user_id=user_id,official_name=clean_official or (old.get('official_name','') if old else ''),source='Normal UserLogin + UID-verified profile')
+        p.write_bytes(protect(json.dumps(record,ensure_ascii=False).encode('utf8')))
+        if account.get('binding')!='local':
+            account['binding']='local';rt.atomic_json(self.path,self.data)
     def selected(self):
         account=copy.deepcopy(self.active_account());binding=self.binding(account)
         if not account or not self.active_machine():raise ValueError('请先在设备与设置中添加机台和账号备注')

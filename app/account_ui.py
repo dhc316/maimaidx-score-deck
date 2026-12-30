@@ -216,7 +216,9 @@ class AccountToolPage(ctk.CTkFrame):
         self.summary_labels['resource'].configure(text=(Path(package).name + (' · 已配置' if summary.get('package_ok') else ' · 文件不完整')) if package else '未配置 Package 目录')
         health = summary.get('health') or {}
         if health.get('ok'):
-            self.summary_labels['health'].configure(text='正常联网检查有效' + (' · ' + health['store_name'] if health.get('store_name') else ''))
+            rem = health.get('remaining_seconds')
+            ttl = f' · 剩 {max(1, (rem + 59) // 60)} 分钟' if isinstance(rem, int) and rem > 0 else ''
+            self.summary_labels['health'].configure(text='正常联网检查有效' + ttl + (' · ' + health['store_name'] if health.get('store_name') else ''))
         else:
             self.summary_labels['health'].configure(text='需刷新：' + str(health.get('error') or '尚未检查')[:26])
         self.refresh_history()

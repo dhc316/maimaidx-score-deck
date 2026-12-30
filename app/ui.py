@@ -39,7 +39,7 @@ class DeskApp(ctk.CTk):
         self._header();self.content=ctk.CTkFrame(self.shell,fg_color='transparent');self.content.grid(row=1,column=0,sticky='nsew',padx=26,pady=(0,20));self.content.grid_rowconfigure(0,weight=1);self.content.grid_columnconfigure(0,weight=1)
         self.pages={};self._work();self._library();self._account();self._archive();self._history();self._settings();self._help();self.show_page('work' if self.service.profiles.active_machine() and self.service.profiles.active_account() and self.service.config.get('game_package') else 'settings')
         self.scroll_router=ScrollRouter(self)
-        self.protocol('WM_DELETE_WINDOW',self.close);self.after(100,self.poll);self.after(150,self.update_validation)
+        self.protocol('WM_DELETE_WINDOW',self.close);self.after(100,self.poll);self.after(150,self.update_validation);self.refresh_connectivity();self.after(15000,self._connectivity_tick)
     def _style(self):
         s=ttk.Style(self);s.theme_use('clam');s.configure('Treeview',background=WHITE,fieldbackground=WHITE,foreground=INK,rowheight=43,borderwidth=0,font=font(12));s.configure('Treeview.Heading',background='#F5F7FC',foreground=MUTED,font=font(11,True),padding=(10,10));s.map('Treeview',background=[('selected','#EAF0FF')],foreground=[('selected',BLUE)])
     def _sidebar(self):
@@ -135,6 +135,7 @@ class DeskApp(ctk.CTk):
         summary=card(right);summary.pack(fill='x');label(summary,'待补录成绩',12,True,color=MUTED).pack(anchor='w',padx=20,pady=(20,8));self.summary_song=label(summary,'尚未选择曲目',17,True,wraplength=266,justify='left');self.summary_song.pack(anchor='w',padx=20)
         self.summary_diff=label(summary,'—',11,color=MUTED);self.summary_diff.pack(anchor='w',padx=20,pady=(5,13));self.summary_ach=label(summary,'— %',34,True,BLUE);self.summary_ach.pack(anchor='w',padx=20,pady=(0,15))
         self.summary_badges=label(summary,'连击：待录完 · 同步：无',12,True,BLUE,wraplength=266,justify='left');self.summary_badges.pack(anchor='w',padx=20,pady=(0,10))
+        self.metric_rating=label(summary,'定数 — · 单曲 Rating —',12,True,BLUE);self.metric_rating.pack(anchor='w',padx=20,pady=4)
         self.metric_notes=label(summary,'物量   0 / —',12);self.metric_notes.pack(anchor='w',padx=20,pady=4);self.metric_dx=label(summary,'DX 校验   —',12);self.metric_dx.pack(anchor='w',padx=20,pady=4)
         label(summary,'整轮结构',11,True,color=MUTED).pack(anchor='w',padx=20,pady=(18,5));self.pace_label=label(summary,'3 轨 · 450 秒',12,True);self.pace_label.pack(anchor='w',padx=20);self.queue_status=label(summary,'',10,color=MUTED,justify='left',wraplength=265);self.queue_status.pack(anchor='w',padx=20,pady=(6,20))
         validation=card(right);validation.pack(fill='x',pady=14);self.valid_title=label(validation,'●  等待录入',13,True,color=AMBER);self.valid_title.pack(anchor='w',padx=18,pady=(16,6));self.errors=label(validation,'请先从曲库选择谱面。',11,color=MUTED,wraplength=265,justify='left');self.errors.pack(anchor='w',padx=18,pady=(0,17))
@@ -172,6 +173,9 @@ class DeskApp(ctk.CTk):
         self._refresh_pending=None;errors,m=self.service.validate(self.payload());self.rank_label.configure(text=m['rank']);self.summary_song.configure(text=self.current['title'] if self.current else '尚未选择曲目');self.summary_diff.configure(text='%s  ·  ID %s'%(DIFFICULTIES[self.current_level],self.current['music_id']) if self.current else '请选择谱面')
         if self.current and chart_kind(self.current)=='宴':self.summary_diff.configure(text='宴谱（仅浏览） · ID '+str(self.current['music_id']))
         self.summary_ach.configure(text=(format(m['achievement'],'.4f')+' %') if m['achievement'] is not None else '— %');self.metric_notes.configure(text='物量   %s / %s'%(m['notes'],m['expected_notes'] or '—'),text_color=GREEN if m['notes'] and m['notes']==m['expected_notes'] else INK);self.metric_dx.configure(text='DX 判定推算   %s'%m['dx'])
+        const_text=('%.1f'%m['constant']) if m.get('constant') is not None else '—'
+        rate_text=str(m['rating']) if m.get('rating') is not None else '—'
+        self.metric_rating.configure(text='定数 %s · 单曲 Rating %s'%(const_text,rate_text),text_color=BLUE if m.get('rating') is not None else MUTED)
         combo_text=COMBO_LABELS.get(m['combo_status'],'待录完判定');self.combo_badge_label.configure(text=combo_text);self.summary_badges.configure(text='连击：%s · 同步：%s'%(combo_text,SYNC_LABELS.get(m['sync_status'],'待核对')))
         for l,v in zip(self.sum_labels,m['judges']):l.configure(text=str(v))
         p=self.round_payload();statuses=[];round_errors=[]
@@ -189,7 +193,8 @@ class DeskApp(ctk.CTk):
     def select_song(self,row,level=None):
         self.current=row;levels=[DIFFICULTIES[x['level']] for x in row.get('levels',[]) if 0<=x['level']<5];self.difficulty.configure(values=levels)
         picked=level if level is not None else (2 if any(x['level']==2 for x in row['levels']) else row['levels'][0]['level']);self.current_level=picked;self.difficulty.set(DIFFICULTIES[picked]);self.song_title.configure(text=row['title']);meta=next(x for x in row['levels'] if x['level']==picked)
-        self.song_info.configure(text='%s谱  ·  官服 ID %s  ·  动画 ID %s  ·  物量 %s'%('DX' if row['music_id']>=10000 else 'STD',row['music_id'],row.get('movie_id','—'),meta['maxNotes']));self.schedule_validation()
+        const=self.service.chart_constant(meta);const_seg=('  ·  定数 %.1f'%const) if const is not None else ''
+        self.song_info.configure(text='%s谱  ·  官服 ID %s  ·  动画 ID %s%s  ·  物量 %s'%('DX' if row['music_id']>=10000 else 'STD',row['music_id'],row.get('movie_id','—'),const_seg,meta['maxNotes']));self.schedule_validation()
         if chart_kind(row)=='宴':self.difficulty.configure(values=['宴谱（仅浏览）']);self.difficulty.set('宴谱（仅浏览）');self.song_info.configure(text='宴谱 · ID %s · 物量 %s；已收录浏览，尚未适配其成绩上传结构'%(row['music_id'],meta['maxNotes']))
     def select_difficulty(self,name):
         if self.current and chart_kind(self.current)!='宴':self.select_song(self.current,DIFFICULTIES.index(name));self.confirm.set(False)
@@ -217,7 +222,7 @@ class DeskApp(ctk.CTk):
         query.trace_add('write',refresh);t.bind('<Double-1>',pick);button(page,'选中曲目 → 去成绩工作台',pick,primary=True).grid(row=3,column=0,sticky='e',pady=16);refresh()
     def _history(self):
         page=self._new_page('history');page.grid_columnconfigure(0,weight=1);page.grid_rowconfigure(1,weight=1)
-        bar=ctk.CTkFrame(page,fg_color='transparent');bar.grid(row=0,column=0,sticky='ew',pady=(0,15));button(bar,'刷新记录',self.refresh_history,width=110).pack(side='left');button(bar,'导出脱敏回执',self.export_report,width=140).pack(side='right');button(bar,'加载选中草稿',self.load_selected_draft,width=140).pack(side='right',padx=10)
+        bar=ctk.CTkFrame(page,fg_color='transparent');bar.grid(row=0,column=0,sticky='ew',pady=(0,15));button(bar,'刷新记录',self.refresh_history,width=110).pack(side='left');button(bar,'导出脱敏回执',self.export_report,width=140).pack(side='right');button(bar,'删除选中草稿',self.delete_selected_draft,width=130).pack(side='right',padx=(10,0));button(bar,'加载选中草稿',self.load_selected_draft,width=140).pack(side='right',padx=10)
         self.history_tabs=ctk.CTkTabview(page,fg_color=WHITE,corner_radius=12,segmented_button_selected_color=BLUE);self.history_tabs.grid(row=1,column=0,sticky='nsew');h=self.history_tabs.add('提交记录');d=self.history_tabs.add('本地草稿')
         box,self.history_tree=tree(h,{'time':'时间','title':'曲目','ach':'达成率','state':'结果'},[190,340,120,250]);box.pack(fill='both',expand=True);self.history_tree.bind('<<TreeviewSelect>>',self.history_detail)
         box,self.draft_tree=tree(d,{'time':'保存时间','title':'曲目 / 草稿名'},[220,600]);box.pack(fill='both',expand=True);self.draft_tree.bind('<Double-1>',lambda _:self.load_selected_draft())
@@ -241,6 +246,14 @@ class DeskApp(ctk.CTk):
     def load_selected_draft(self):
         ids=self.draft_tree.selection()
         if ids:self.apply_payload(self.draft_rows[ids[0]]['payload']);self.draft_id=ids[0];self.show_page('work')
+    def delete_selected_draft(self):
+        ids=self.draft_tree.selection()
+        if not ids:self.toast('请先在“本地草稿”页签选择一条草稿。');return
+        row=self.draft_rows[ids[0]]
+        if not messagebox.askyesno('删除草稿','确定删除本地草稿“%s”？\n不会影响已提交的历史记录。'%row['title'],parent=self,default='no'):return
+        if self.service.store.delete_draft(ids[0]):
+            if self.draft_id==ids[0]:self.draft_id=None
+            self.refresh_history();self.toast('已删除选中的本地草稿。')
     def _settings(self):
         page=self._new_page('settings');scroll=ctk.CTkScrollableFrame(page,fg_color='transparent');scroll.pack(fill='both',expand=True);self.settings_scroll=scroll
         device=card(scroll);device.pack(fill='x',pady=(0,15));label(device,'DIY 机台配置',18,True).pack(anchor='w',padx=24,pady=(20,8));label(device,'本地机台名可自定义。Keychip仍需正常官服认证，不会绕过联网限制。',11,color=MUTED).pack(anchor='w',padx=24,pady=(0,10))
@@ -269,10 +282,28 @@ class DeskApp(ctk.CTk):
         action=ctk.CTkFrame(paths,fg_color='transparent');action.pack(fill='x',padx=24,pady=(0,18));button(action,'本地自检（不联网）',self.selfcheck,width=180).pack(side='left');button(action,'打开数据目录',lambda:os.startfile(rt.DATA),width=150).pack(side='left',padx=10);button(action,'检查官服联网',self.check_connection,width=145).pack(side='left')
         self.check_text=ctk.CTkTextbox(scroll,height=190,fg_color=WHITE,font=font(12),corner_radius=10);self.check_text.pack(fill='x');self.check_text.insert('1.0','点击本地自检，只检查文件和配置，不请求官服。');self.check_text.configure(state='disabled')
         self.refresh_profiles()
+    def refresh_connectivity(self):
+        if self.demo:
+            self.mode_chip.configure(text='  演示模式 · 禁止联网  ',text_color=BLUE,fg_color='#E8EDFF');return
+        if self.service.busy:
+            self.mode_chip.configure(text='  任务进行中  ',text_color=AMBER,fg_color='#FDF3E3');return
+        status=self.service.connectivity_status()
+        if status['ok']:
+            mins=max(1,(status['remaining_seconds']+59)//60)
+            store=status['store_name'][:10] if status['store_name'] else ''
+            suffix=(' · '+store) if store else ''
+            self.mode_chip.configure(text='  机台已连通 · 剩 %d 分钟%s  '%(mins,suffix),text_color=GREEN,fg_color='#E7F7F2')
+        else:
+            self.mode_chip.configure(text='  本地模式 · 尚未联网  ',text_color=BLUE,fg_color='#E8EDFF')
+    def _connectivity_tick(self):
+        try:self.refresh_connectivity()
+        except Exception:pass
+        self.after(15000,self._connectivity_tick)
     def refresh_identity(self):
         try:
             s=self.service.profiles.selected();self.identity_label.configure(text=s['account']['name']+'  '+s['account_mask']+'\n'+s['machine']['name'])
         except Exception:self.identity_label.configure(text='全新安装\n未配置机台 / 账号')
+        self.refresh_connectivity()
     def refresh_profiles(self):
         r=self.service.profiles;r.reload();self.profile_maps={}
         for kind,widget in [('machine',self.machine_select),('account',self.account_select)]:
@@ -368,7 +399,8 @@ class DeskApp(ctk.CTk):
         c=card(win);c.pack(fill='both',expand=True,padx=22,pady=22);label(c,mode_label(p['mode'])+'整轮预览',24,True).pack(anchor='w',padx=25,pady=(22,8))
         j=summary['job'];lines=['机台：'+j['machine']['name'],'账号：'+j['account']['name']+' '+j['account_mask'],'']
         for i,track in enumerate(p['tracks'],1):
-            _,m=self.service.validate(track);lines.append('%d. %s / %s / ID%s\n    %s%% · DX%s · %s / %s'%(i,track['title'],DIFFICULTIES[track['difficulty_index']],track['packet_music_id'],track['achievement'],track['dx_score'],COMBO_LABELS.get(m['combo_status'],'无'),SYNC_LABELS[m['sync_status']]))
+            _,m=self.service.validate(track);rate_seg=(' · Rating %s'%m['rating']) if m.get('rating') is not None else ''
+            lines.append('%d. %s / %s / ID%s\n    %s%% · DX%s%s · %s / %s'%(i,track['title'],DIFFICULTIES[track['difficulty_index']],track['packet_music_id'],track['achievement'],track['dx_score'],rate_seg,COMBO_LABELS.get(m['combo_status'],'无'),SYNC_LABELS[m['sync_status']]))
         if (summary.get('timing') or {}).get('mode')=='adaptive':
             lines+=['','自适应音频时长：',*['  %s：%.3f秒'%(d['title'],d['seconds']) for d in summary['timing']['durations']],'合计 %.3f 秒＋60秒，向上取整为%d秒'%(summary['timing']['music_seconds'],summary['round_seconds'])]
         else:lines+=['','自定义整轮等待%d秒（从登录成功起算）'%summary['round_seconds']]
@@ -431,14 +463,14 @@ class DeskApp(ctk.CTk):
                     mapping={'login':('正常认证 / 读取基线',.12),'wait':('本轮计时准备',.5),'upload':('正在写入 · 请勿关闭',.8),'verify':('正常退出 / 逐首回查',.92)};title,number=mapping.get(value,('等待最终确认',.3));self.phase_label.configure(text='当前：'+title);self.progress.set(number)
                     if value=='upload':self.cancel_button.configure(state='disabled')
                 elif kind=='review':self.review(value);self.phase_label.configure(text='当前：等待你确认差分');self.progress.set(.3)
-                elif kind=='connection':self.toast(value);self.mode_chip.configure(text='  连接检查已结束  ')
+                elif kind=='connection':self.toast(value);self.refresh_connectivity()
                 elif kind=='profiles':self.refresh_profiles()
                 elif kind=='result':
                     if self.review_window:
                         try:self.review_window.destroy()
                         except tk.TclError:pass
                         self.review_window=None
-                    msg=self.service.backend().result_message(value);self.task_status.configure(text=msg);self.phase_label.configure(text='当前：'+('成绩已成功' if value.get('score_upload_succeeded') else '任务已结束'));self.progress.set(1);self.cancel_button.configure(state='disabled');self.mode_chip.configure(text='  本地模式 · 任务已结束  ');self.refresh_history();self.update_validation();self.toast(msg,error=not value.get('score_upload_succeeded') and not value.get('target_already_satisfied'))
+                    msg=self.service.backend().result_message(value);self.task_status.configure(text=msg);self.phase_label.configure(text='当前：'+('成绩已成功' if value.get('score_upload_succeeded') else '任务已结束'));self.progress.set(1);self.cancel_button.configure(state='disabled');self.refresh_connectivity();self.refresh_history();self.update_validation();self.toast(msg,error=not value.get('score_upload_succeeded') and not value.get('target_already_satisfied'))
         except queue.Empty:pass
         self.after(100,self.poll)
     def toast(self,message,error=False):

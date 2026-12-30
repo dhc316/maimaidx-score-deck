@@ -65,6 +65,11 @@ class Store:
         return draft_id
     def drafts(self):
         with self.db() as db:return [dict(id=r[0],updated=r[1],title=r[2],payload=json.loads(r[3])) for r in db.execute('SELECT * FROM drafts ORDER BY updated DESC')]
+    def delete_draft(self,draft_id):
+        if not draft_id:return False
+        with self.db() as db:
+            cur=db.execute('DELETE FROM drafts WHERE id=?',(draft_id,))
+            return cur.rowcount>0
     def add_history(self,title,achievement,result):
         with self.db() as db:db.execute('INSERT INTO history VALUES(?,?,?,?,?,?)',(uuid.uuid4().hex,datetime.now().strftime('%Y-%m-%d %H:%M:%S'),title,result.get('state','UNKNOWN'),str(achievement),json.dumps(result,ensure_ascii=False)))
     def history(self):
@@ -77,7 +82,47 @@ class DeskService:
         self.profiles=ProfileRegistry()
         self.catalog=json.loads((rt.ENGINE/'music-catalog.json').read_text(encoding='utf8'))
         self.by_id={int(r['music_id']):r for r in self.catalog}
+        self._rating_table_cache=None
         self.log=[]
+    def rating_table(self):
+        if getattr(self,'_rating_table_cache',None) is None:
+            import native_context
+            self._rating_table_cache=json.loads(native_context.context()['ratingTableJson'])
+        return self._rating_table_cache
+    def chart_constant(self,meta):
+        if not isinstance(meta,dict):return None
+        rate=meta.get('scoreRate')
+        if type(rate) is not int or rate<=0:return None
+        return rate/10.0
+    def single_rating(self,meta,achievement_decimal):
+        if not isinstance(meta,dict) or achievement_decimal is None:return None
+        rate=meta.get('scoreRate')
+        if type(rate) is not int or rate<=0:return None
+        table=self.rating_table()
+        if not table:return None
+        ach_int=min(int(achievement_decimal*10000),max(r['achievement'] for r in table))
+        offset=next((r['offset'] for r in reversed(table) if ach_int>=r['achievement']),0)
+        return rate*ach_int*offset//100000000
+    def connectivity_status(self,now=None):
+        """Pure offline inspection of latest read-only machine connectivity TTL."""
+        current=time.time() if now is None else float(now)
+        try:
+            self.profiles.selected()
+        except Exception:
+            return dict(ok=False,remaining_seconds=0,store_name='',reason='尚未配置机台/账号')
+        files=sorted((rt.ENGINE/'evidence').glob('*-health-*.json'))
+        if not files:
+            return dict(ok=False,remaining_seconds=0,store_name='',reason='尚未检查机台联网')
+        latest=files[-1]
+        remaining=int(1200-(current-latest.stat().st_mtime))
+        if remaining<=0:
+            return dict(ok=False,remaining_seconds=0,store_name='',reason='机台联网检查已过期')
+        try:
+            from official_player_session import MachineContext
+            ctx=MachineContext.from_health(json.loads(latest.read_text(encoding='utf-8')))
+            return dict(ok=True,remaining_seconds=remaining,store_name=str(getattr(ctx,'place_name','') or ''),reason='')
+        except Exception as error:
+            return dict(ok=False,remaining_seconds=0,store_name='',reason=str(error))
     def backend(self):
         import normal_play_three_transfer as t
         return t
@@ -148,16 +193,21 @@ class DeskService:
         return row,meta
     def validate(self,payload):
         payload=normalize_numeric_inputs(payload)
-        errors=[];metrics=dict(notes=0,dx=0,expected_notes=0,rank='—',achievement=None,judges=[0]*5,combo_status=None,sync_status=0,sync=None)
+        errors=[];metrics=dict(notes=0,dx=0,expected_notes=0,rank='—',achievement=None,constant=None,rating=None,judges=[0]*5,combo_status=None,sync_status=0,sync=None)
         row=meta=None
         try:
             row,meta=self.chart(payload.get('packet_music_id'),payload.get('difficulty_index',2))
             if not row or not meta:errors.append('请从曲库选择有效曲目和难度')
-            else:metrics.update(expected_notes=int(meta['maxNotes']),title=row['title'],music_id=row['music_id'],difficulty=DIFFICULTIES[meta['level']])
+            else:
+                is_utage=chart_kind(row)=='宴'
+                metrics.update(expected_notes=int(meta['maxNotes']),title=row['title'],music_id=row['music_id'],difficulty=DIFFICULTIES[meta['level']],constant=None if is_utage else self.chart_constant(meta))
             if row and chart_kind(row)=='宴':errors.append('宴谱已收录供浏览；当前普通游玩上传流程尚未适配宴谱结构')
             ach=Decimal(str(payload.get('achievement','')).strip())
             if not ach.is_finite() or not 0<=ach<=101 or ach*10000!=(ach*10000).to_integral_value():raise ValueError('达成率需为0～101%，最多四位小数')
             metrics.update(achievement=ach,rank=RANKS[rank_for(ach)])
+            if row and meta and chart_kind(row)!='宴':
+                try:metrics['rating']=self.single_rating(meta,ach)
+                except Exception:metrics['rating']=None
         except (InvalidOperation,ValueError,TypeError):errors.append('请填写有效达成率：0～101%，最多四位小数')
         try:
             photo={n:[integer(payload.get('per_note_type_judges',{}).get(n,{}).get(k,''),n.upper()+' '+k) for k in JUDGES] for n in NOTES}
@@ -246,6 +296,11 @@ class DeskService:
                 self._review=None
                 if result is None:result=dict(state='UNKNOWN',score_upload_succeeded=False)
                 result.update(account_alias=job['account']['name'],machine_alias=job['machine']['name'])
+                if result.get('score_upload_succeeded'):
+                    try:
+                        self.profiles.increment_machine_count(job['machine']['id'])
+                        self.emit('profiles',None)
+                    except Exception:pass
                 result['requested_badges']=[dict(track=i+1,combo=COMBO_LABELS[self.round_backend().legacy.base.core.combo_status(self.round_backend().legacy.base.core.spec(c))],sync=SYNC_LABELS[c.get('sync_status',0)],**sync_details(c)) for i,c in enumerate(job['cases'])]
                 try:
                     title=' / '.join(c['catalog_match']['title'] for c in job['cases']);achievement=' / '.join(c['achievement'] for c in job['cases'])

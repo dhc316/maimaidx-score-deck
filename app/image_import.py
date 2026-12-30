@@ -9,6 +9,7 @@ import customtkinter as ctk
 from PIL import Image, ImageGrab
 
 import runtime as rt
+from round_modes import track_count
 from score_image import describe, import_payload, read_image, recognize
 
 
@@ -17,6 +18,9 @@ class ScoreImageDialog(ctk.CTkToplevel):
         super().__init__(parent)
         self.owner = parent
         self.slot = parent.active_slot
+        self.batch_queue = []
+        self.batch_total = 0
+        self.batch_index = 0
         self.image = None
         self.path = ''
         self.result = None
@@ -53,14 +57,31 @@ class ScoreImageDialog(ctk.CTkToplevel):
         self.status.grid(row=4, column=0, sticky='w', padx=24, pady=9)
         actions = ctk.CTkFrame(self, fg_color='transparent')
         actions.grid(row=5, column=0, sticky='ew', padx=24, pady=(0, 22))
-        self.open_button = ctk.CTkButton(actions, text='选择图片', command=self.choose)
+        self.open_button = ctk.CTkButton(actions, text='选择图片', command=self.choose, width=105)
         self.open_button.pack(side='left', padx=(0, 8))
-        self.paste_button = ctk.CTkButton(actions, text='从剪贴板读取', command=self.paste)
-        self.paste_button.pack(side='left')
+        self.batch_button = ctk.CTkButton(actions, text='批量选多张（连填）', command=self.choose_batch, width=148)
+        self.batch_button.pack(side='left', padx=(0, 8))
+        self.paste_button = ctk.CTkButton(actions, text='从剪贴板读取', command=self.paste, width=118)
+        self.paste_button.pack(side='left', padx=(0, 8))
+        self.skip_button = ctk.CTkButton(actions, text='跳过此张', command=self.skip_current, width=88, state='disabled')
+        self.skip_button.pack(side='left')
         self.apply_button = ctk.CTkButton(actions, text='填入第%d首（不提交）' % (self.slot + 1), command=self.apply, state='disabled')
         self.apply_button.pack(side='right')
         self.bind('<Control-v>', lambda event: self.paste())
         self.poll_id = self.after(80, self.poll)
+
+    def _max_batch_slots(self):
+        try:
+            total = track_count(self.owner.round_mode.get())
+        except Exception:
+            total = 1
+        return max(1, total - self.slot)
+
+    def _update_apply_label(self):
+        if self.batch_queue:
+            self.apply_button.configure(text='填入第%d首并继续（余%d张）' % (self.slot + 1, len(self.batch_queue)))
+        else:
+            self.apply_button.configure(text='填入第%d首（不提交）' % (self.slot + 1))
 
     def choose(self):
         if self.processing:
@@ -68,7 +89,36 @@ class ScoreImageDialog(ctk.CTkToplevel):
         path = filedialog.askopenfilename(parent=self, title='选择成绩截图（不是登录二维码）',
                                           filetypes=[('图片', '*.png *.jpg *.jpeg *.webp *.bmp')])
         if path:
+            self.batch_queue = []; self.batch_total = 0; self.batch_index = 0
+            self.skip_button.configure(state='disabled')
+            self._update_apply_label()
             self.load(path, path)
+
+    def choose_batch(self):
+        if self.processing:
+            return
+        paths = filedialog.askopenfilenames(parent=self, title='按顺序选择多张成绩截图（从当前首依次填入）',
+                                            filetypes=[('图片', '*.png *.jpg *.jpeg *.webp *.bmp')])
+        if not paths:
+            return
+        limit = self._max_batch_slots()
+        picked = list(paths)[:limit]
+        truncated = len(paths) > limit
+        self.batch_total = len(picked)
+        self.batch_index = 1
+        self.batch_queue = picked[1:]
+        self._update_apply_label()
+        self.load(picked[0], picked[0])
+        if truncated:
+            self.status.configure(text='当前模式从第%d首起最多连续填入%d张，已按顺序载入前%d张；正在识别第1/%d张……' % (self.slot + 1, limit, limit, self.batch_total))
+
+    def skip_current(self):
+        if self.processing or not self.batch_queue:
+            return
+        nxt = self.batch_queue.pop(0)
+        self.batch_index += 1
+        self._update_apply_label()
+        self.load(nxt, nxt)
 
     def paste(self):
         if self.processing:
@@ -76,9 +126,18 @@ class ScoreImageDialog(ctk.CTkToplevel):
         try:
             content = ImageGrab.grabclipboard()
             if isinstance(content, Image.Image):
+                self.batch_queue = []; self.batch_total = 0; self.batch_index = 0
+                self.skip_button.configure(state='disabled')
+                self._update_apply_label()
                 self.load(content)
             elif isinstance(content, list) and content:
-                self.load(content[0], str(content[0]))
+                limit = self._max_batch_slots()
+                picked = [str(x) for x in content[:limit]]
+                self.batch_total = len(picked) if len(picked) > 1 else 0
+                self.batch_index = 1 if len(picked) > 1 else 0
+                self.batch_queue = picked[1:]
+                self._update_apply_label()
+                self.load(picked[0], picked[0])
             else:
                 self.status.configure(text='剪贴板里没有图片；请复制截图，或点击“选择图片”。')
         except Exception as error:
@@ -96,8 +155,9 @@ class ScoreImageDialog(ctk.CTkToplevel):
         self.preview_image = ctk.CTkImage(light_image=preview, size=preview.size)
         self.picture.configure(image=self.preview_image, text='')
         self.processing = True
-        self.status.configure(text='正在本机识别文字和25项判定，首次加载模型稍需片刻……')
-        for control in (self.open_button, self.paste_button, self.apply_button, self.chart_menu):
+        batch_prefix = ('批量第%d/%d张（将填入第%d首）：' % (self.batch_index, self.batch_total, self.slot + 1)) if self.batch_total > 1 else ''
+        self.status.configure(text=batch_prefix + '正在本机识别文字和25项判定，首次加载模型稍需片刻……')
+        for control in (self.open_button, self.batch_button, self.paste_button, self.skip_button, self.apply_button, self.chart_menu):
             control.configure(state='disabled')
         self.output.configure(state='normal')
         self.output.delete('1.0', 'end')
@@ -118,11 +178,13 @@ class ScoreImageDialog(ctk.CTkToplevel):
         else:
             self.processing = False
             self.open_button.configure(state='normal')
+            self.batch_button.configure(state='normal')
             self.paste_button.configure(state='normal')
+            self.skip_button.configure(state='normal' if self.batch_queue else 'disabled')
             self.output.configure(state='normal')
             self.output.delete('1.0', 'end')
             if kind == 'error':
-                self.status.configure(text='识别失败；可以换图或重试，不影响已有录入。')
+                self.status.configure(text='识别失败；可以换图、跳过或重试，不影响已有录入。')
                 self.output.insert('1.0', value)
             else:
                 self.result = value
@@ -131,8 +193,10 @@ class ScoreImageDialog(ctk.CTkToplevel):
                 self.choices.update({c['label']: c for c in value['candidates']})
                 self.chart_menu.configure(values=list(self.choices), state='normal')
                 self.chart_menu.set(value['match']['label'] if value['match'] else next(iter(self.choices)))
+                self._update_apply_label()
                 self.apply_button.configure(state='normal')
-                self.status.configure(text='识别完成：判定%d/25。请核对右侧数值和下方谱面，填入后仍需勾选材料确认。' % value['recognized_cells'])
+                batch_prefix = ('批量第%d/%d张（第%d首）' % (self.batch_index, self.batch_total, self.slot + 1)) if self.batch_total > 1 else ''
+                self.status.configure(text=batch_prefix + '识别完成：判定%d/25。请核对右侧数值和下方谱面，填入后仍需勾选材料确认。' % value['recognized_cells'])
             self.output.configure(state='disabled')
         self.poll_id = self.after(80, self.poll)
 
@@ -156,6 +220,15 @@ class ScoreImageDialog(ctk.CTkToplevel):
             payload = import_payload(self.result, chart, material)
             self.owner._apply_track(payload)
             self.owner.slots[self.slot] = payload
+            if self.batch_queue:
+                next_slot = self.slot + 1
+                self.owner.switch_slot('第%d首' % (next_slot + 1))
+                self.slot = self.owner.active_slot
+                nxt = self.batch_queue.pop(0)
+                self.batch_index += 1
+                self._update_apply_label()
+                self.load(nxt, nxt)
+                return
             self.destroy()
         except Exception as error:
             self.status.configure(text='填入失败：' + str(error))

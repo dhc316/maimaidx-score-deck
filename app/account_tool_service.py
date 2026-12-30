@@ -70,12 +70,16 @@ class AccountToolController:
                           and (package_path / 'Sinmai_Data/Managed/Assembly-CSharp.dll').is_file())
         health = None; health_error = None
         try:
+            import time
             from ticket_transfer import latest_context
             ctx = latest_context()
-            health = dict(ok=True, store_name=getattr(ctx, 'place_name', '') or '', checked=True)
+            files = sorted((rt.ENGINE / 'evidence').glob('*-health-*.json'))
+            remaining = max(0, int(1200 - (time.time() - files[-1].stat().st_mtime))) if files else None
+            health = dict(ok=True, store_name=getattr(ctx, 'place_name', '') or '', checked=True,
+                          remaining_seconds=remaining)
         except Exception as error:
             health_error = str(error)
-            health = dict(ok=False, error=health_error)
+            health = dict(ok=False, error=health_error, remaining_seconds=0)
         return dict(machine=machine, account=account, binding=binding, binding_error=binding_error,
                     package=package, package_ok=package_ok, health=health,
                     ready=bool(machine and account and package_ok and binding_error is None))
