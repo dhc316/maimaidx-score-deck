@@ -16,7 +16,7 @@ def main():
     if output.exists():raise FileExistsError('Refusing to overwrite release: '+str(output))
     with tempfile.TemporaryDirectory(prefix='public-release-',dir=build) as tmp:
         root=Path(tmp)/name;root.mkdir()
-        for rel in ('README.md','SECURITY.md','release.json','启动软件.cmd','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/SDGB-normal-play-adapter/user-playlog-schema.json','engine/bridge/PlayerQrBridge.exe','engine/bridge/manifest.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
+        for rel in ('README.md','SECURITY.md','所需SDGB文件说明.md','release.json','启动软件.cmd','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/SDGB-normal-play-adapter/user-playlog-schema.json','engine/bridge/PlayerQrBridge.exe','engine/bridge/manifest.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
             target=root/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(HOME/rel,target)
         for folder in ('engine/SDGB-official-integration','engine/SDGB-normal-play-adapter'):
             for source in (HOME/folder).glob('*.py'):shutil.copyfile(source,root/folder/source.name)
