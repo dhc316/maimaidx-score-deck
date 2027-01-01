@@ -26,14 +26,14 @@ def main():
         script=Path(args[0]);script=script if script.is_absolute() else rt.ENGINE/script
         if script.resolve().parent!=rt.ENGINE.resolve() or script.name not in ['live_healthcheck.py','official_allnet.py','official_game_readonly.py','engine_localcheck.py']:raise ValueError('Engine CLI not allowed')
         sys.argv=[str(script),*args[1:]];runpy.run_path(str(script),run_name='__main__');return
-    if Path(sys.executable).stem=='SDGBEngine' and '--factory-test' not in sys.argv:print('Internal engine helper. Open 舞萌成绩管理台.exe instead.');return
+    if Path(sys.executable).stem=='SDGBEngine' and '--factory-test' not in sys.argv:print('Internal engine helper. Open maimai-cn-dhcToolkit.exe instead.');return
     from ui import DeskApp
     if '--smoke-test' not in sys.argv and '--factory-test' not in sys.argv:
         import ctypes,hashlib
         kernel=ctypes.WinDLL('kernel32',use_last_error=True);kernel.CreateMutexW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_wchar_p];kernel.CreateMutexW.restype=ctypes.c_void_p
         handle=kernel.CreateMutexW(None,False,'Local\\SDGBScoreDesk-'+hashlib.sha256(str(rt.HOME).encode()).hexdigest()[:16])
         if ctypes.get_last_error()==183:
-            ctypes.windll.user32.MessageBoxW(0,'软件已经运行，请切换到已有的舞萌成绩管理台窗口。','舞萌成绩管理台',64);return
+            ctypes.windll.user32.MessageBoxW(0,'软件已经运行，请切换到已有的 maimai-cn-dhcToolkit 窗口。','maimai-cn-dhcToolkit',64);return
     app=DeskApp(demo='--demo' in sys.argv or '--factory-test' in sys.argv)
     if '--factory-test' in sys.argv and '--capture-ui' not in sys.argv:app.withdraw()
     try:app.iconbitmap(str(rt.HOME/'assets/scoredesk.ico'))
@@ -60,4 +60,4 @@ if __name__=='__main__':
         path=rt.DATA/'logs/startup-error.log';path.parent.mkdir(parents=True,exist_ok=True);path.write_text(traceback.format_exc(),encoding='utf-8')
         if not getattr(sys,'frozen',False):raise
         import ctypes
-        ctypes.windll.user32.MessageBoxW(0,'启动失败，请查看：\n'+str(path),'舞萌成绩管理台',16)
+        ctypes.windll.user32.MessageBoxW(0,'启动失败，请查看：\n'+str(path),'maimai-cn-dhcToolkit',16)

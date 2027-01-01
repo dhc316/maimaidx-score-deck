@@ -1,6 +1,11 @@
-# 运行所需的 SDGB 文件清单
+# maimai-cn-dhcToolkit 运行所需的 SDGB 文件清单
 
-本工具不包含任何 SDGB 游戏程序或资源文件，需在软件「设备与设置 → 选择自己的游戏 Package 目录」中指向自行准备的兼容客户端目录（当前适配 **ROM 1.55.01 / DATA 1.55.06**）。**无需启动游戏本体。**
+本工具不包含任何 SDGB 游戏程序或资源文件，支持以下**双模式**读取依赖资源（**无需启动游戏本体**）：
+
+1. **内置目录模式（推荐便携）**：直接将下述文件按原有相对目录结构放入软件根目录的 `sdgb-deps/` 文件夹中，启动软件会自动识别（也可在「设备与设置 → 使用内置 sdgb-deps」一键切换）。
+2. **外部目录模式**：在软件「设备与设置 → 选择外部 Package 目录」中指向电脑上已有的客户端 `Package` 目录。
+
+当前已适配舞萌DX2027（曲库与定数已同步；核心通信组件沿用兼容的 `ROM 1.55.01` 规则，并自动兼容 `StreamingAssets` 下 `A000`、`A021`、`N011`、`N021`、`N031` 等新曲目包）。
 
 ## 1. 必选核心文件（相对 Package 目录）
 
@@ -19,20 +24,20 @@
 只读取本次实际选中曲目的对应文件，不要求一次性补齐整套素材：
 
 - **曲目信息与谱面（必选）**：
-  - 基础曲目：`Sinmai_Data/StreamingAssets/A000/music/musicXXXXXX/Music.xml` 与 `XXXXXX_0N.ma2`
+  - 基础与更新曲目：`Sinmai_Data/StreamingAssets/<A000 / A021 / N011 / N021 / N031 等>/music/musicXXXXXX/Music.xml` 与 `XXXXXX_0N.ma2`
   - 追加曲目：`option/<追加包目录>/music/musicXXXXXX/Music.xml` 与 `XXXXXX_0N.ma2`（按目录名倒序优先检索）
   - 用途：核对曲目 ID、难度物量（`T_REC_ALL`）及分项音符数量。
 - **歌曲音频（仅「自适应等待」需要；使用「自定义等待」可不提供）**：
-  - 基础曲目：`Sinmai_Data/StreamingAssets/A000/SoundData/musicYYYYYY.awb`
+  - 基础与更新曲目：`Sinmai_Data/StreamingAssets/<A000 / A021 / N011 / N021 / N031 等>/SoundData/musicYYYYYY.awb`
   - 追加曲目：`option/<追加包目录>/SoundData/musicYYYYYY.awb`
   - 说明：`YYYYYY` 取自对应 `Music.xml` 的 `cueName/id`；程序只读 AFS2/HCA 文件头采样时长，不解码播放音频。
 
 ## 3. 最小目录结构示例
 
-若只保留本工具实际会读取的最小文件集，目录结构如下即可：
+若只保留本工具实际会读取的最小文件集，按如下结构放入软件根目录的 `sdgb-deps/` 或任意外部 `Package/` 目录均可：
 
 ```text
-Package/
+sdgb-deps/   (或外部 Package/)
 ├── config_common.json
 ├── amdaemon.exe
 ├── Sinmai_Data/

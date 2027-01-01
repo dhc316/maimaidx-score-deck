@@ -74,7 +74,7 @@ class DeskApp(ctk.CTk):
         self.active_slot = 0
         self.round_mode = tk.StringVar(value='three')
 
-        self.title(f"舞萌成绩管理台 · ScoreDesk {self.service.config['version']}")
+        self.title(f"maimai-cn-dhcToolkit v{self.service.config['version']}")
         scale = getattr(self, '_get_window_scaling', lambda: 1)()
         width = min(1440, int((self.winfo_screenwidth() - 70) / scale))
         height = min(920, int((self.winfo_screenheight() - 105) / scale))
@@ -158,8 +158,8 @@ class DeskApp(ctk.CTk):
         ctk.CTkLabel(brand, image=self._logo_img, text='').pack(side='left')
         btxt = ctk.CTkFrame(brand, fg_color='transparent')
         btxt.pack(side='left', padx=(11, 0))
-        th.label(btxt, '舞萌管理台', 16, True, th.INK).pack(anchor='w')
-        th.label(btxt, f"ScoreDesk · v{self.service.config['version']}", 10, False, th.MUTED).pack(anchor='w')
+        th.label(btxt, 'maimai-cn-dhcToolkit', 12, True, th.INK).pack(anchor='w')
+        th.label(btxt, f"v{self.service.config['version']} · 舞萌DX2027", 10, False, th.MUTED).pack(anchor='w')
 
         # Light Capsule Navigation Items with crisp vector icons
         self.nav = {}
@@ -1217,12 +1217,17 @@ class DeskApp(ctk.CTk):
 
         paths = th.card(scroll, radius=22)
         paths.grid(row=1, column=1, sticky='nsew', padx=(8, 0), pady=(0, 12))
-        th.label(paths, '游戏客户端资源（Package 目录）', 16, True).pack(anchor='w', padx=20, pady=(18, 4))
+        th.label(paths, '游戏客户端资源（双模式）', 16, True).pack(anchor='w', padx=20, pady=(18, 2))
+        th.label(paths, '支持直接放入根目录 sdgb-deps，或手动选择外部 Package 目录。', 10, color=th.MUTED).pack(anchor='w', padx=20, pady=(0, 6))
         pbox = th.soft_panel(paths, radius=14, fg=th.SURFACE_TINT)
-        pbox.pack(fill='x', padx=20, pady=(4, 10))
-        self.game_path_label = th.label(pbox, self.service.config['game_package'] or '未配置：请选择含 config_common.json 与 Sinmai_Data 的目录', 11, color=th.INK_SOFT, justify='left', wraplength=420)
+        pbox.pack(fill='x', padx=20, pady=(2, 10))
+        self.game_path_label = th.label(pbox, self.service.config['game_package'] or '未配置：请将依赖放入根目录 sdgb-deps 或选择外部 Package 目录', 11, color=th.INK_SOFT, justify='left', wraplength=420)
         self.game_path_label.pack(anchor='w', padx=12, pady=10)
-        th.button(paths, '选择自己的游戏 Package 目录', self.choose_game_package, variant='primary', width=232, height=38).pack(anchor='w', padx=20, pady=(0, 8))
+        pkg_row = ctk.CTkFrame(paths, fg_color='transparent')
+        pkg_row.pack(fill='x', padx=20, pady=(0, 8))
+        th.button(pkg_row, '选择外部 Package 目录', self.choose_game_package, variant='primary', width=186, height=36).pack(side='left')
+        th.button(pkg_row, '使用内置 sdgb-deps', self.use_bundled_deps, variant='soft', width=152, height=36).pack(side='left', padx=(8, 0))
+        th.button(pkg_row, '打开 sdgb-deps', self.open_bundled_deps, variant='subtle', width=116, height=36).pack(side='left', padx=(8, 0))
         th.label(paths, f'本软件数据目录：{rt.DATA}', 10, color=th.MUTED, justify='left', wraplength=440).pack(anchor='w', padx=20, pady=(2, 10))
         action = ctk.CTkFrame(paths, fg_color='transparent')
         action.pack(fill='x', padx=20, pady=(0, 18))
@@ -1480,6 +1485,22 @@ class DeskApp(ctk.CTk):
             self.toast('游戏资源路径已保存（仅本地读取，不启动游戏）。')
         except Exception as e:
             self.toast(str(e), error=True)
+
+    def use_bundled_deps(self):
+        if self.service.busy:
+            self.toast('任务期间不能修改游戏资源目录。')
+            return
+        try:
+            self.game_path_label.configure(text=self.service.use_bundled_deps())
+            self.update_validation()
+            self.refresh_connectivity()
+            self.toast('已切换至内置 sdgb-deps 目录（仅本地读取，不启动游戏）。')
+        except Exception as e:
+            self.toast(str(e), error=True)
+
+    def open_bundled_deps(self):
+        rt.BUNDLED_DEPS.mkdir(exist_ok=True)
+        os.startfile(rt.BUNDLED_DEPS)
 
     def copy_track_to_empty_slots(self):
         if self.service.busy:

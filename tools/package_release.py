@@ -9,14 +9,14 @@ def main():
     version=meta['version'];runtime_name=meta['program_folder']
     if not runtime_name or runtime_name in ('.','..') or any(c in runtime_name for c in '/\\:'):raise ValueError('Invalid build runtime folder')
     runtime=HOME/'程序'/runtime_name
-    for name in ('舞萌成绩管理台.exe','SDGBEngine.exe','_internal'):
+    for name in ('maimai-cn-dhcToolkit.exe','SDGBEngine.exe','_internal'):
         if not (runtime/name).exists():raise FileNotFoundError('Build first: '+name)
     build=HOME/'build';build.mkdir(exist_ok=True);outdir=HOME/'dist';outdir.mkdir(exist_ok=True)
-    name='maimaidx-score-deck-'+version;output=outdir/(name+'-windows-x64.zip')
+    name='maimai-cn-dhcToolkit-'+version;output=outdir/(name+'-windows-x64.zip')
     if output.exists():raise FileExistsError('Refusing to overwrite release: '+str(output))
     with tempfile.TemporaryDirectory(prefix='public-release-',dir=build) as tmp:
         root=Path(tmp)/name;root.mkdir()
-        for rel in ('README.md','SECURITY.md','所需SDGB文件说明.md','release.json','启动软件.cmd','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/SDGB-normal-play-adapter/user-playlog-schema.json','engine/bridge/PlayerQrBridge.exe','engine/bridge/manifest.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
+        for rel in ('README.md','SECURITY.md','所需SDGB文件说明.md','release.json','启动软件.cmd','sdgb-deps/请将SDGB依赖文件放到这里.txt','assets/scoredesk.ico','assets/scoredesk.png','docs/详细使用说明.md','docs/客户端兼容性.md','docs/后续计划.md','docs/DEPENDENCIES.json','engine/SDGB-official-integration/music-catalog.json','engine/SDGB-official-integration/PlayerQrBridge.cs','engine/SDGB-normal-play-adapter/native-tables.json','engine/SDGB-normal-play-adapter/user-playlog-schema.json','engine/bridge/PlayerQrBridge.exe','engine/bridge/manifest.json','engine/tools/InspectGameIL.exe','engine/tools/Mono.Cecil.dll'):
             target=root/rel;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(HOME/rel,target)
         for folder in ('engine/SDGB-official-integration','engine/SDGB-normal-play-adapter'):
             for source in (HOME/folder).glob('*.py'):shutil.copyfile(source,root/folder/source.name)

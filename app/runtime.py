@@ -8,13 +8,20 @@ def find_home():
         if ((p/'studio.json').is_file() or (p/'release.json').is_file()) and (p/'engine').is_dir():return p
     raise RuntimeError('未找到发行目录，请保留软件完整目录，不要只移动exe。')
 
-HOME=find_home();ENGINE=HOME/'engine/SDGB-official-integration';CORE=HOME/'engine/SDGB-normal-play-adapter';DATA=HOME/'data'
+HOME=find_home();ENGINE=HOME/'engine/SDGB-official-integration';CORE=HOME/'engine/SDGB-normal-play-adapter';DATA=HOME/'data';BUNDLED_DEPS=HOME/'sdgb-deps'
+def is_valid_package(path):
+    if not path:return False
+    p=Path(path)
+    return (p/'config_common.json').is_file() and (p/'Sinmai_Data/Managed/Assembly-CSharp.dll').is_file()
+
 def configure():
     release=json.loads((HOME/'release.json').read_text(encoding='utf-8-sig'))
     defaults=dict(product=release['product'],version=release['version'],program_folder=release['program_folder'],game_package='',track_seconds=150,network_on_start=False,wait_mode='adaptive',round_seconds=300)
     config=dict(defaults)
     path=HOME/'studio.json'
     if path.is_file():config.update(json.loads(path.read_text(encoding='utf-8-sig')))
+    if not config.get('game_package') and is_valid_package(BUNDLED_DEPS):
+        config['game_package']=str(BUNDLED_DEPS.resolve())
     os.environ['SDGB_ROOT']=str(ENGINE);os.environ['SDGB_CORE']=str(CORE);os.environ['SDGB_GAME_PACKAGE']=config['game_package']
     os.environ.pop('SDGB_TRACK_SECONDS',None)
     roots=[str(ENGINE),str(CORE)]

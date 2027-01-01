@@ -1,6 +1,6 @@
 {
-  "product": "舞萌成绩管理台",
+  "product": "maimai-cn-dhcToolkit",
   "version": "2.0.0",
   "edition": "public-source",
-  "program_folder": "ScoreDesk-runtime"
+  "program_folder": "maimai-cn-dhcToolkit-runtime"
 }

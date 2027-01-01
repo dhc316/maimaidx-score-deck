@@ -277,7 +277,7 @@ class DeskService:
         if payload.get('confirmed') is not True:errors.append('请确认已核对曲名、难度和成绩材料')
         return errors,metrics
     def resource_paths(self,row,level):
-        if not self.config.get('game_package'):raise ValueError('请先在设备与设置中选择自己的游戏Package目录')
+        if not self.config.get('game_package'):raise ValueError('请先将依赖文件放入根目录 sdgb-deps，或在设备与设置中选择外部游戏 Package 目录')
         package=Path(self.config['game_package']);roots=[]
         option=package/'option'
         if option.is_dir():roots += [p for p in sorted(option.iterdir(),reverse=True) if p.is_dir()]
@@ -466,7 +466,7 @@ class DeskService:
     def selfcheck(self):
         result=[]
         for label,path in [('原生曲库',rt.ENGINE/'music-catalog.json'),('原生静态数据表',rt.CORE/'native-tables.json'),('成绩字段结构',rt.CORE/'user-playlog-schema.json'),('预编译扫码组件',rt.ENGINE.parent/'bridge/manifest.json'),('机台配置',rt.ENGINE/'private/config/cabinet_profiles.json')]:result.append(dict(name=label,ok=path.is_file(),path=str(path)))
-        result.append(dict(name='游戏资源',ok=bool(self.config.get('game_package')) and (Path(self.config['game_package'])/'config_common.json').is_file(),path=self.config.get('game_package') or '尚未配置：请选择自己的游戏Package目录'))
+        result.append(dict(name='游戏资源',ok=bool(self.config.get('game_package')) and (Path(self.config['game_package'])/'config_common.json').is_file(),path=self.config.get('game_package') or '尚未配置：请放入根目录 sdgb-deps 或选择外部游戏 Package 目录'))
         try:
             if not self.config.get('game_package'):raise ValueError('尚未配置游戏资源目录；公开包不附带游戏或通信参数')
             from official_game_readonly import local_parameters
@@ -479,7 +479,7 @@ class DeskService:
     def save_game_package(self,value):
         if self.busy:raise ValueError('任务期间不能修改游戏资源目录')
         path=Path(value).resolve()
-        if not (path/'config_common.json').is_file() or not (path/'Sinmai_Data/Managed/Assembly-CSharp.dll').is_file():raise ValueError('请选择包含config_common.json和Sinmai_Data的游戏Package目录')
+        if not rt.is_valid_package(path):raise ValueError('请选择包含 config_common.json 和 Sinmai_Data/Managed/Assembly-CSharp.dll 的目录（或将其放入根目录 sdgb-deps）')
         import os,sys
         config=dict(self.config,game_package=str(path))
         rt.atomic_json(rt.HOME/'studio.json',config)
@@ -488,6 +488,11 @@ class DeskService:
         for module in list(sys.modules.values()):
             if getattr(module,'__name__',None) in engine_names and hasattr(module,'PACKAGE'):module.PACKAGE=path
         return str(path)
+    @rt.synchronized
+    def use_bundled_deps(self):
+        if not rt.is_valid_package(rt.BUNDLED_DEPS):
+            raise ValueError('根目录 sdgb-deps 中未检测到完整的依赖文件（至少需要 config_common.json 与 Sinmai_Data/Managed/Assembly-CSharp.dll），请先按「所需SDGB文件说明.md」放入文件。')
+        return self.save_game_package(rt.BUNDLED_DEPS)
     @rt.synchronized
     def save_settings(self,track_seconds,round_seconds=None):
         if self.busy:raise ValueError('任务运行期间不能修改节奏')

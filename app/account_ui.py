@@ -132,7 +132,7 @@ class AccountToolPage(ctk.CTkFrame):
 
         # ── Mode 1: Ticket Issuance ──
         self.ticket_panel = ctk.CTkFrame(self.mode_container, fg_color='transparent')
-        th.label(self.ticket_panel, f'选择功能票种（{len(TICKET_CATALOG)} 种，已移除 4/6 倍票）', 11, True, th.MUTED).pack(anchor='w', padx=20, pady=(2, 8))
+        th.label(self.ticket_panel, f'选择功能票种（{len(TICKET_CATALOG)} 种）', 11, True, th.MUTED).pack(anchor='w', padx=20, pady=(2, 8))
         self.ticket_map = {f"{info['name']}（#{tid}）": tid for tid, info in TICKET_CATALOG.items()}
         default_label = next(lbl for lbl, tid in self.ticket_map.items() if tid == DEFAULT_TICKET_ID)
         self.ticket_menu = th.option_menu(
