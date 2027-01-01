@@ -1,4 +1,5 @@
 import json,os,sys
+from functools import wraps
 from pathlib import Path
 
 def find_home():
@@ -9,21 +10,30 @@ def find_home():
 
 HOME=find_home();ENGINE=HOME/'engine/SDGB-official-integration';CORE=HOME/'engine/SDGB-normal-play-adapter';DATA=HOME/'data'
 def configure():
-    release=json.loads((HOME/'release.json').read_text(encoding='utf-8'))
+    release=json.loads((HOME/'release.json').read_text(encoding='utf-8-sig'))
     defaults=dict(product=release['product'],version=release['version'],program_folder=release['program_folder'],game_package='',track_seconds=150,network_on_start=False,wait_mode='adaptive',round_seconds=300)
     config=dict(defaults)
     path=HOME/'studio.json'
-    if path.is_file():config.update(json.loads(path.read_text(encoding='utf-8')))
+    if path.is_file():config.update(json.loads(path.read_text(encoding='utf-8-sig')))
     os.environ['SDGB_ROOT']=str(ENGINE);os.environ['SDGB_CORE']=str(CORE);os.environ['SDGB_GAME_PACKAGE']=config['game_package']
     os.environ.pop('SDGB_TRACK_SECONDS',None)
-    sys.path[:0]=[str(ENGINE),str(CORE)];sys.dont_write_bytecode=True
+    roots=[str(ENGINE),str(CORE)]
+    sys.path[:]=roots+[entry for entry in sys.path if entry not in roots]
+    sys.dont_write_bytecode=True
     DATA.mkdir(exist_ok=True)
     for folder in ('private','private/config','private/custom-cases','evidence','stage'):(ENGINE/folder).mkdir(parents=True,exist_ok=True)
     return config
 
 CONFIG=configure()
+from atomic_storage import atomic_bytes
+
 def atomic_json(path,value):
-    import uuid
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);temp=path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
-    temp.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8');temp.replace(path)
+    atomic_bytes(path,json.dumps(value,ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8'))
+
+def synchronized(method):
+    @wraps(method)
+    def guarded(self,*args,**kwargs):
+        with self._state_lock:
+            return method(self,*args,**kwargs)
+    return guarded
 

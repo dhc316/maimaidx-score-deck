@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
+from atomic_storage import atomic_bytes
 from official_allnet import ROOT, PACKAGE, PROFILE_FILE, CHINA, client_id, sha
 
 API = 'GetGameSettingApi'
@@ -78,7 +79,7 @@ def local_parameters():
     if len(key) != 32 or len(iv) != 16:
         raise ValueError('客户端普通传输参数长度异常')
     cache.parent.mkdir(parents=True,exist_ok=True)
-    cache.write_bytes(protect(json.dumps(dict(assembly_sha256=ASSEMBLY_SHA,key=key.hex(),iv=iv.hex(),salt=salt)).encode('utf-8')))
+    atomic_bytes(cache, protect(json.dumps(dict(assembly_sha256=ASSEMBLY_SHA,key=key.hex(),iv=iv.hex(),salt=salt)).encode('utf-8')))
     return key, iv, salt
 
 
@@ -191,7 +192,10 @@ def live(transcript):
         (directory / 'response.json').write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
         record['response'] = value
         public['response_root_fields'] = sorted(value) if isinstance(value, dict) else []
-        public['valid_game_setting_response'] = isinstance(value, dict) and isinstance(value.get('gameSetting'), dict)
+        public['valid_game_setting_response'] = (
+            isinstance(value, dict) and isinstance(value.get('gameSetting'), dict)
+            and bool(value['gameSetting'])
+        )
         if public['valid_game_setting_response']:
             public['game_setting_field_names'] = sorted(value['gameSetting'])
         else:
@@ -204,7 +208,12 @@ def live(transcript):
         connection.close()
         record['public_result'] = public
         (directory / 'transcript.json').write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
-        (ROOT / 'evidence' / (session + '.json')).write_text(json.dumps(public, ensure_ascii=False, indent=2), encoding='utf-8')
+        path = ROOT / 'evidence' / (session + '.json')
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(public, ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError as error:
+            print(f'公开证据写入失败：{error}', file=_io_sys.stderr)
     print(json.dumps(public, ensure_ascii=False, indent=2))
     return 0 if public['valid_game_setting_response'] else 2
 

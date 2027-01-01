@@ -55,21 +55,7 @@ class NormalFinishSession(PlayerSession):
         if not self.normal_logout_confirmed or self.state!='CLOSED':raise ValueError('没有本次已确认的正常结算退出')
         # Read-only access using the SAME normal-auth HTTP cookie jar after logout.
         # No old-cookie import, fabricated player state or second login is used.
-        index=0;seen=set();rows=[]
-        for _ in range(64):
-            self.budget.require(5)
-            if index in seen:raise ProtocolError('分页游标循环')
-            seen.add(index);page=self.rpc.call('GetUserMusicApi',dict(userId=self.user_id,nextIndex=index,maxCount=self.context.max_music_count),self.user_id,self.budget)
-            if type(page.get('userId')) is not int or page['userId']!=self.user_id or type(page.get('nextIndex')) is not int or page['nextIndex']<0:raise ProtocolError('成绩分页身份或游标异常')
-            music=page.get('userMusicList')
-            if music is None:music=[]
-            if not isinstance(music,list):raise ProtocolError('成绩列表类型异常')
-            for item in music:
-                if not isinstance(item,dict) or not isinstance(item.get('userMusicDetailList'),list):raise ProtocolError('成绩行类型异常')
-                rows.extend(item['userMusicDetailList'])
-            index=page['nextIndex']
-            if index==0:return rows
-        raise ProtocolError('分页超出上限')
+        return self._music_pages()
 
 def wait_until_round_finish(session,finish_time,notify=lambda text:None,sleep=None,round_seconds=None,track_seconds=None):
     # Both real wall time and monotonic elapsed time must reach the planned end.
@@ -145,13 +131,13 @@ def apply_once(session,case,review,notify=lambda text:None,directory=None,ctx=No
 
 def run_transfer(qr,consent,review,notify=lambda text:None):
     from player_authorization import exchange,protect
-    import psutil
+    from official_player_session import is_game_running
     done=completed_result()
     if done is not None:return done # Offline guard: do not consume another QR.
     if consent is not True or not callable(review):raise ValueError('需要本人授权及预览确认')
     require_ready();case=load_case();key=attempt_key(case,base.legacy.expected_identity())
     if any((DIRECTORY/(key+s)).exists() for s in ('.dpapi','.reserved')):raise ValueError('三曲版已有提交登记，不消耗二维码')
-    if any(p.name().lower()=='sinmai.exe' for p in psutil.process_iter()):raise ValueError('请先正常退出游戏；未交换二维码')
+    if is_game_running():raise ValueError('请先正常退出游戏；未交换二维码')
     context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(min(540,three.pace(case)[1]+240))
     auth=exchange(qr,True,preflight_revision=base.MODE);path=Path(auth['protected_record']);secret=json.loads(protect(path.read_bytes(),decrypt=True))
     with path.with_suffix('.used').open('x',encoding='utf-8') as f:f.write('Consumed once by three-track controlled simulation.\n')

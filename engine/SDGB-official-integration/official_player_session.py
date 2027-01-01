@@ -10,12 +10,13 @@ import base64
 import http.client
 import http.cookiejar
 import json
+import re
 import ssl
 import time
 import uuid
 import zlib
 from dataclasses import dataclass
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.request import Request
 
@@ -24,7 +25,8 @@ from official_game_readonly import local_parameters, encode_json, decode_json, v
 
 READ_APIS = {'GetGameSettingApi', 'GetUserPreviewApi', 'GetUserDataApi', 'GetUserMusicApi',
              'GetUserExtendApi','GetUserOptionApi','GetUserRatingApi','GetUserActivityApi',
-             'GetUserChargeApi','GetUserMissionDataApi','GetUserFavoriteApi','GetUserCharacterApi'}
+             'GetUserChargeApi','GetUserMissionDataApi','GetUserFavoriteApi','GetUserCharacterApi',
+             'GetUserItemApi'}
 SESSION_APIS = {'UserLoginApi', 'UserLogoutApi'}
 
 
@@ -37,6 +39,19 @@ class ProtocolError(RuntimeError):
 
 class DeadlineExceeded(RuntimeError):
     pass
+
+
+def is_game_running():
+    import psutil
+    for proc in psutil.process_iter(['name']):
+        try:
+            info = getattr(proc, 'info', None)
+            name = info.get('name') if isinstance(info, dict) else proc.name()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+        if isinstance(name, str) and name.lower() == 'sinmai.exe':
+            return True
+    return False
 
 
 @dataclass
@@ -90,46 +105,80 @@ class MachineContext:
         if (report.get('selected_profile') != 'cabinet-2' or not report.get('machine_initialize_ok')
                 or not report.get('game_setting_ok')):
             raise ValueError('第二台机台的真实联网检查未通过')
-        auth_path = Path(report['initialization_evidence']['private_transcript']).resolve()
-        if not auth_path.is_relative_to((ROOT / 'private').resolve()):
-            raise ValueError('初始化记录不在本次私有目录')
+        initialization = report['initialization_evidence']
+        setting = report['game_evidence']
+        private = (ROOT / 'private').resolve()
+        auth_path = Path(initialization['private_transcript']).resolve()
+        game_path = Path(setting['private_transcript']).resolve()
+        if private not in auth_path.parents or private not in game_path.parents:
+            raise ValueError('初始化或游戏设置记录不在本次私有目录')
         auth = json.loads(auth_path.read_text(encoding='utf-8'))
+        game = json.loads(game_path.read_text(encoding='utf-8'))
+        source = game.get('source_initialization')
+        session = initialization.get('session')
+        if (not isinstance(source, str) or Path(source).resolve() != auth_path
+                or setting.get('initialization_session') != session
+                or auth.get('public_result', {}).get('session', session) != session
+                or game.get('public_result', {}).get('initialization_session', session) != session):
+            raise ValueError('游戏设置记录与初始化记录不匹配')
         profile = next(p for p in json.loads(PROFILE_FILE.read_text(encoding='utf-8'))['profiles'] if p['profile_id'] == 'cabinet-2')
         fields = auth['response_fields']
         if auth['client_id'] != client_id(profile['keychip']) or auth.get('full_serial')!=profile['keychip'] or (profile.get('tenpoName') and fields.get('name') != profile['tenpoName']):
             raise ValueError('机台配置与官服门店响应不一致')
         validate_origin(fields['uri1'])
-        offset = fields['client_timezone'].strip()
-        sign = -1 if offset.startswith('-') else 1
-        offset = offset.lstrip('+-')
-        if len(offset) != 4 or not offset.isdigit():
+        offset = fields.get('client_timezone')
+        match = re.fullmatch(r'([+-]?)([0-9]{2})([0-9]{2})', offset.strip()) if isinstance(offset, str) else None
+        if not match:
             raise ValueError('无法解析官服时区')
-        seconds = sign * (int(offset[:2]) * 3600 + int(offset[2:]) * 60)
-        game = json.loads(Path(report['game_evidence']['private_transcript']).read_text(encoding='utf-8'))
+        sign, hh, mm = match.groups()
+        hours, minutes = int(hh), int(mm)
+        if minutes >= 60 or hours * 60 + minutes > 14 * 60:
+            raise ValueError('官服时区偏移超出范围')
+        seconds = (-1 if sign == '-' else 1) * (hours * 3600 + minutes * 60)
+        timestamp = fields.get('utc_time')
+        if not isinstance(timestamp, str):
+            raise ValueError('官服初始化 UTC 时间无效')
+        try:
+            utc = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            if utc.utcoffset() != timedelta(0):
+                raise ValueError
+            auth_time_utc = int(utc.timestamp())
+            if auth_time_utc <= 0:
+                raise ValueError
+        except (ValueError, OverflowError, OSError):
+            raise ValueError('官服初始化 UTC 时间无效') from None
         maximum = game['response']['gameSetting']['maxCountMusic']
         # The actual official response on 2026-12-04 is 10000, not 1000.
         # Preserve that advertised page size rather than substituting a guess.
         if type(maximum) is not int or not 1 <= maximum <= 100000:
             raise ValueError('服务器分页限制异常')
         return cls(auth['client_id'], int(fields['place_id'], 16), int(fields['region0']),
-                   int(datetime.fromisoformat(fields['utc_time'].replace('Z', '+00:00')).timestamp()),
-                   seconds, fields['uri1'], maximum, place_name=fields['name'],
+                   auth_time_utc, seconds, fields['uri1'], maximum, place_name=fields['name'],
                    region_name=fields.get('region_name0'), country=fields.get('country'))
 
 
-def wire_components(api, payload, user_id, context, key, iv, salt, score_update=None, ticket_update=None):
-    if score_update is not None and ticket_update is not None:
+def wire_components(api, payload, user_id, context, key, iv, salt, score_update=None,
+                    ticket_update=None, account_item_update=None):
+    if sum(plan is not None for plan in (score_update, ticket_update, account_item_update)) > 1:
         raise ValueError('一次请求只能使用一种已确认的写入方案')
     if api == 'UpsertUserAllApi':
         if ticket_update is not None:
             raise ValueError('票券写入方案不能用于完整存档接口')
-        from score_transfer import PreparedBestUpdate
-        from profile_transfer import PreparedProfileUpdate
-        from standalone_transfer_v3 import PreparedServerSnapshotUpdate
-        from normal_play_transfer_v4 import PreparedNormalPlay
-        if not isinstance(score_update, (PreparedBestUpdate, PreparedProfileUpdate, PreparedServerSnapshotUpdate, PreparedNormalPlay)):
-            raise ValueError('写接口仅允许已实现、冻结并本人确认的单次方案')
-        score_update.validate_wire(api, payload, user_id)
+        if account_item_update is not None:
+            from account_item_transfer import PreparedAccountItemUpdate
+            if not isinstance(account_item_update, PreparedAccountItemUpdate):
+                raise ValueError('账号物品写入仅允许已冻结并本人确认的单次方案')
+            account_item_update.validate_wire(api, payload, user_id)
+        else:
+            from score_transfer import PreparedBestUpdate
+            from profile_transfer import PreparedProfileUpdate
+            from standalone_transfer_v3 import PreparedServerSnapshotUpdate
+            from normal_play_transfer_v4 import PreparedNormalPlay
+            if not isinstance(score_update, (PreparedBestUpdate, PreparedProfileUpdate, PreparedServerSnapshotUpdate, PreparedNormalPlay)):
+                raise ValueError('写接口仅允许已实现、冻结并本人确认的单次方案')
+            score_update.validate_wire(api, payload, user_id)
+    elif account_item_update is not None:
+        raise ValueError('账号物品写入方案只能用于完整存档接口')
     elif api == 'UpsertUserChargelogApi':
         if score_update is not None:
             raise ValueError('完整存档写入方案不能用于票券接口')
@@ -139,8 +188,8 @@ def wire_components(api, payload, user_id, context, key, iv, salt, score_update=
         ticket_update.validate_wire(api, payload, user_id)
     elif api not in READ_APIS | SESSION_APIS:
         raise ValueError('此传输入口仅允许已实现的读取、会话和受控写入接口；不开放任意写接口')
-    elif ticket_update is not None:
-        raise ValueError('票券写入方案不能用于只读或会话接口')
+    elif score_update is not None or ticket_update is not None:
+        raise ValueError('写入方案不能用于只读或会话接口')
     if api != 'GetGameSettingApi' and user_id is None:
         raise ValueError('玩家接口必须明确绑定本次已验证的玩家身份')
     if user_id is not None and (type(user_id) is not int or user_id <= 0
@@ -166,10 +215,13 @@ class OfficialRpc:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.events = []
 
-    def call(self, api, payload, user_id=None, budget=None, cleanup=False, score_update=None, ticket_update=None):
+    def call(self, api, payload, user_id=None, budget=None, cleanup=False, score_update=None,
+             ticket_update=None, account_item_update=None):
         if budget is not None and not cleanup:
             budget.require(5)
-        origin, path, headers, wire = wire_components(api, payload, user_id, self.context, self.key, self.iv, self.salt, score_update, ticket_update)
+        origin, path, headers, wire = wire_components(
+            api, payload, user_id, self.context, self.key, self.iv, self.salt,
+            score_update=score_update, ticket_update=ticket_update, account_item_update=account_item_update)
         url = f'https://{origin.netloc}{path}'
         cookie_request = Request(url)
         self.cookies.add_cookie_header(cookie_request)
@@ -223,8 +275,14 @@ class OfficialRpc:
             pending_error = ProtocolError(f'{api} 通信或响应校验失败（{reason}）；结果不能视为成功',
                                           event['request_sent'], reason_code=reason)
             raise pending_error from error
+        except BaseException as error:
+            pending_error = error
+            raise
         finally:
-            connection.close()
+            try:
+                connection.close()
+            except Exception:
+                pass
             event['elapsed_ms'] = round((time.monotonic() - started) * 1000)
             self.events.append(event)
             # Player payloads and cookies never go into a public plaintext transcript.
@@ -262,9 +320,11 @@ class PlayerSession:
     def __exit__(self, kind, error, traceback):
         try:
             self.close()
-        except Exception as cleanup_error:
+        except BaseException as cleanup_error:
             if error is not None:
-                raise ExceptionGroup('原操作失败，且退出回执未确认', [error, cleanup_error])
+                if isinstance(error, Exception) and isinstance(cleanup_error, Exception):
+                    raise ExceptionGroup('原操作失败，且退出回执未确认', [error, cleanup_error])
+                raise BaseExceptionGroup('原操作失败，且退出回执未确认', [error, cleanup_error])
             raise
         return False
 
@@ -303,7 +363,10 @@ class PlayerSession:
                 self.state = 'LOGIN_NOT_SENT'
                 self.login_attempted = False
             raise
-        if type(response.get('returnCode')) is not int or response['returnCode'] != 1:
+        if type(response.get('returnCode')) is not int:
+            raise ProtocolError('官服登录回执缺少有效的 returnCode；无法确认会话状态，不复用二维码或自动重试',
+                                request_sent=True)
+        if response['returnCode'] != 1:
             self.state = 'LOGIN_REJECTED'
             raise ProtocolError('官服未接受玩家登录；不复用二维码或自动重试')
         self.owns_session = True
@@ -321,6 +384,9 @@ class PlayerSession:
     def download_music(self):
         if not self.owns_session:
             raise ValueError('尚未建立本工具自己的玩家会话')
+        return self._music_pages()
+
+    def _music_pages(self):
         index, seen, rows = 0, set(), []
         for _ in range(64):
             self.budget.require(5)
@@ -329,22 +395,28 @@ class PlayerSession:
             seen.add(index)
             page = self.rpc.call('GetUserMusicApi', dict(userId=self.user_id, nextIndex=index,
                                  maxCount=self.context.max_music_count), self.user_id, self.budget)
-            if (type(page.get('userId')) is not int or page['userId'] != self.user_id
+            if (not isinstance(page, dict) or type(page.get('userId')) is not int or page['userId'] != self.user_id
                     or type(page.get('nextIndex')) is not int or page['nextIndex'] < 0):
                 raise ProtocolError('成绩分页响应无效')
             music = page.get('userMusicList')
-            if music is None: music = []
+            if music is None and type(page.get('length')) is int and page['length'] == 0:
+                music = []
             if not isinstance(music, list): raise ProtocolError('成绩列表类型无效')
             for item in music:
                 if not isinstance(item, dict) or not isinstance(item.get('userMusicDetailList'), list):
                     raise ProtocolError('成绩行类型无效')
-                rows.extend(item['userMusicDetailList'])
+                for detail in item['userMusicDetailList']:
+                    if not isinstance(detail, dict) or any(type(detail.get(k)) is not int for k in ('musicId', 'level')):
+                        raise ProtocolError('成绩明细主键类型异常')
+                    rows.append(detail)
             index = page['nextIndex']
             if index == 0:
                 return rows
         raise ProtocolError('分页数超出上限，不继续拉取')
 
     def close(self):
+        if self.state == 'LOGOUT_UNCONFIRMED':
+            raise ProtocolError('退出回执未确认，不重复退出')
         if not self.owns_session and self.state != 'LOGIN_OUTCOME_UNKNOWN':
             return {'logout_attempted': False}
         # Exact requested login time binds cleanup to this request, not another player session.
@@ -356,7 +428,7 @@ class PlayerSession:
         except Exception:
             self.state = 'LOGOUT_UNCONFIRMED'
             raise
-        if type(result.get('returnCode')) is not int or result['returnCode'] != 1:
+        if not isinstance(result, dict) or type(result.get('returnCode')) is not int or result['returnCode'] != 1:
             self.state = 'LOGOUT_UNCONFIRMED'
             raise ProtocolError('官服退出回执未确认；不伪报已退出')
         self.owns_session = False

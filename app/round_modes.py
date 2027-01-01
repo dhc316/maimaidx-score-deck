@@ -1,11 +1,11 @@
 """One source of truth for editor, drafts and supported round sizes."""
-ROUND_MODES = {'single': ('单首', 1), 'three': ('标准三曲', 3), 'four': ('四首', 4)}
+ROUND_MODES = {'single': ('单首', 1), 'two': ('两首', 2), 'three': ('标准三曲', 3), 'four': ('四首', 4)}
 MAX_TRACKS = 4
 
 
 def track_count(mode):
-    if mode not in ROUND_MODES:
-        raise ValueError('请选择单首、标准三曲或四首')
+    if not isinstance(mode, str) or mode not in ROUND_MODES:
+        raise ValueError('请选择单首、两首、标准三曲或四首')
     return ROUND_MODES[mode][1]
 
 
@@ -15,7 +15,10 @@ def mode_label(mode):
 
 
 def mode_from_label(label):
-    return next(key for key, value in ROUND_MODES.items() if value[0] == label)
+    for key, value in ROUND_MODES.items():
+        if value[0] == label:
+            return key
+    raise ValueError('请选择单首、两首、标准三曲或四首')
 
 
 def slot_labels(mode):

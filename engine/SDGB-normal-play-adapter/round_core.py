@@ -7,7 +7,7 @@ from score_transfer import canonical,index_music
 MODE='SCOREDESK_ROUND_V2'
 
 def validate_cases(cases,track_seconds,timing=None):
-    if not isinstance(cases,list) or len(cases) not in (1,3,4):raise ValueError('每轮支持单首、标准三曲或四首')
+    if not isinstance(cases,list) or len(cases) not in (1,2,3,4):raise ValueError('每轮支持单首、两首、标准三曲或四首')
     if timing is not None:
         from timing_plans import validate_plan
         validate_plan(timing,len(cases))
@@ -73,7 +73,7 @@ def assess(before,partial,body,receipt,logout_confirmed):
             if k not in old and 'extNum2' not in want and got.get('extNum2')==0:want['extNum2']=0
             return canonical(got)==canonical(want)
         targets=[dict(music_id=k[0],level=k[1],exact=exact(k,v)) for k,v in expected.items()]
-        checks['all_targets_exact']=all(r['exact'] for r in targets)
+        checks['all_targets_exact']=bool(targets) and all(r['exact'] for r in targets)
         checks['unrelated_music_unchanged']=set(now)==set(old)|set(expected) and all(canonical(v)==canonical(now[k]) for k,v in old.items() if k not in expected)
     else:checks.update(all_targets_exact=False,unrelated_music_unchanged=None)
     if set(before)<=set(after):

@@ -5,6 +5,7 @@ No third-party source is executed; the existing original Chime comm library is r
 """
 import ctypes
 import hashlib
+from io import BytesIO
 import json
 import os
 import queue
@@ -75,7 +76,23 @@ def decode_login_image(path):
     path = Path(path)
     if not path.is_file() or path.stat().st_size > 10 * 1024 * 1024:
         raise ValueError('登录码图片不存在或大于 10 MiB')
-    image = cv2.imdecode(numpy.frombuffer(path.read_bytes(), dtype=numpy.uint8), cv2.IMREAD_COLOR)
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError('缺少 Pillow，无法安全检查二维码图片尺寸') from exc
+    with path.open('rb') as source:
+        data = source.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise ValueError('登录码图片不存在或大于 10 MiB')
+    try:
+        with Image.open(BytesIO(data)) as opened:
+            if opened.width * opened.height > 32_000_000:
+                raise ValueError('二维码图片超过 3200 万像素')
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise ValueError('二维码图片超过 3200 万像素') from exc
+    except OSError as exc:
+        raise ValueError('无法读取二维码图片') from exc
+    image = cv2.imdecode(numpy.frombuffer(data, dtype=numpy.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError('无法读取二维码图片')
     value, points, _ = cv2.QRCodeDetector().detectAndDecode(image)
@@ -132,6 +149,8 @@ def exchange(qr, consent, *, preflight_revision=None):
         value = json.loads(result.stdout)
     except ValueError:
         raise ValueError('原通信库没有返回有效结果；请使用新二维码，不自动重试') from None
+    if not isinstance(value, dict):
+        raise ValueError('扫码桥接返回格式无效')
     if result.returncode or value.get('ok') is not True:
         error = value.get('error_code', value.get('stage', 'unknown'))
         raise ValueError(f'玩家二维码验证未成功，状态 {error}；没有启动游戏会话或执行写入')
@@ -145,8 +164,19 @@ def exchange(qr, consent, *, preflight_revision=None):
                   qr_expires_utc=budget.expires_utc,
                   selected_profile='cabinet-2', state='QR_EXCHANGED_NOT_GAME_LOGIN')
     file = directory / (session + '.dpapi')
-    with file.open('xb') as output:
-        output.write(protect(json.dumps(secret, ensure_ascii=False).encode('utf-8')))
+    blob = protect(json.dumps(secret, ensure_ascii=False).encode('utf-8'))
+    created = False
+    try:
+        with file.open('xb') as output:
+            created = True
+            output.write(blob)
+    except BaseException:
+        if created:
+            try:
+                file.unlink()
+            except OSError:
+                pass  # Preserve the original write or close error.
+        raise
     public = dict(session=session, state='QR_EXCHANGED_NOT_GAME_LOGIN',
                   user_id_mask='…' + str(value['user_id'])[-4:], protected_record=str(file),
                   game_session_started=False, score_uploaded=False,

@@ -28,7 +28,7 @@ def run_smoke(app):
         results['blank_scores_and_judgments']=True
         assert app.help_view._textbox.tag_ranges('h1')
         results['help_rich_text']=True
-        assert app.mode_selector.cget('values')==['标准三曲','四首','单首'] and not hasattr(app,'repeat_button')
+        assert app.mode_selector.cget('values')==['单首','两首','标准三曲','四首'] and not hasattr(app,'repeat_button')
         assert app.image_import_button.cget('text')=='识别成绩图'
         results['formal_modes_preserved']=True
         from score_image import _engine
@@ -130,7 +130,7 @@ def run_smoke(app):
             capture('user-guide')
             results['usage_steps_rendered_without_development_history']=True
             s.config.update(wait_mode='custom',round_seconds=137)
-            for mode,count in [('single',1),('three',3),('four',4)]:
+            for mode,count in [('single',1),('two',2),('three',3),('four',4)]:
                 payload=dict(mode=mode,tracks=[copy.deepcopy(p) for _ in range(count)])
                 job=s.build_round(payload,persist=False);assert len(job['cases'])==count and sum(job['timing']['track_intervals'])==137
                 preview=s.local_round_preview(payload);assert preview['previous_attempts']['count']==0

@@ -190,12 +190,16 @@ def verify(before_rows,after_rows,before_profile,after_profile,expected_row,expe
     old,new=index_music(before_rows),index_music(after_rows); target=(expected_row['musicId'],expected_row['level']); problems=[]
     if set(old)!=set(new): problems.append('成绩主键集合变化')
     for key in set(old)&set(new):
-        if key!=target and old[key]!=new[key]: problems.append('非目标谱面变化')
-    row=new.get(target); target_ok=isinstance(row,dict) and all(row.get(k)==v for k,v in expected_row.items())
-    if row is not None:
-        if {k:v for k,v in old[target].items() if k not in MUSIC_FIELDS}!={k:v for k,v in row.items() if k not in MUSIC_FIELDS}:
+        if key!=target and canonical(old[key])!=canonical(new[key]): problems.append('非目标谱面变化')
+    row=new.get(target)
+    target_ok=isinstance(row,dict) and all(k in row and canonical(row[k])==canonical(v) for k,v in expected_row.items())
+    if row is not None and target in old:
+        old_extra={k:v for k,v in old[target].items() if k not in MUSIC_FIELDS}
+        new_extra={k:v for k,v in row.items() if k not in MUSIC_FIELDS}
+        if canonical(old_extra)!=canonical(new_extra):
             problems.append('目标记录额外字段变化')
-    if (after_profile.get('userId')!=before_profile.get('userId') or after_profile.get('banState')!=0
+    if (canonical(after_profile.get('userId'))!=canonical(before_profile.get('userId'))
+            or canonical(after_profile.get('banState'))!=canonical(0)
             or not isinstance(after_profile.get('userData'),dict)):
         problems.append('用户资料身份或限制状态变化')
     else:
@@ -204,9 +208,9 @@ def verify(before_rows,after_rows,before_profile,after_profile,expected_row,expe
             if field in PROFILE_METADATA:
                 # Some Get-side fields intentionally remain null/write-only. A
                 # returned value must be either unchanged or exactly the reviewed value.
-                if a.get(field)!=b.get(field) and a.get(field)!=expected_profile.get(field):
+                if canonical(a.get(field)) not in (canonical(b.get(field)), canonical(expected_profile.get(field))):
                     problems.append('未审核的会话元数据变化：'+field)
-            elif a.get(field)!=b.get(field) or (field in a)!=(field in b):
+            elif canonical(a.get(field))!=canonical(b.get(field)) or (field in a)!=(field in b):
                 problems.append('无关用户资料变化：'+field)
     return dict(target_exact=target_ok,unexpected_changes=sorted(set(problems)),
                 score_verified=target_ok and not problems)

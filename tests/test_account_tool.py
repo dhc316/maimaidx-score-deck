@@ -106,30 +106,62 @@ class TicketProtocolTests(unittest.TestCase):
         self.assertEqual(set(payload), {'userId', 'userChargelog', 'userCharge', 'loginDateTime'})
         self.assertEqual(set(payload['userChargelog']), {'chargeId', 'price', 'purchaseDate', 'playCount',
                                                          'playerRating', 'placeId', 'regionId', 'clientId'})
-        self.assertEqual(payload['userChargelog'], dict(chargeId=6, price=5, purchaseDate='2026-12-20 11:34:56.0',
+        self.assertEqual(payload['userChargelog'], dict(chargeId=5, price=4, purchaseDate='2026-12-20 11:34:56.0',
                                                          playCount=123, playerRating=15234, placeId=2067, regionId=2, clientId=CID))
-        self.assertEqual(payload['userCharge'], dict(chargeId=6, stock=1, purchaseDate='2026-12-20 11:34:56.0',
+        self.assertEqual(payload['userCharge'], dict(chargeId=5, stock=1, purchaseDate='2026-12-20 11:34:56.0',
                                                      validDate='2027-03-20 04:00:00'))
         self.assertEqual(payload['loginDateTime'], 1797737696)
 
     def test_catalog_covers_all_current_ticket_types(self):
         expected = {
             2: ('区域前进速度 2 倍票', 1, 'paid'), 3: ('区域前进速度 3 倍票', 2, 'paid'),
-            4: ('区域前进速度 4 倍票', 3, 'paid'), 5: ('区域前进速度 5 倍票', 4, 'paid'),
-            6: ('区域前进速度 6 倍票', 5, 'paid'),
-            10005: ('活动区域前进速度 5 倍票 1', 0, 'event'), 10105: ('活动区域前进速度 5 倍票 2', 0, 'event'),
+            5: ('区域前进速度 5 倍票', 4, 'paid'),
+            10005: ('活动区域前进速度 5 倍票 1', 0, 'event'),
+            10105: ('活动区域前进速度 5 倍票 2', 0, 'event'),
             10205: ('活动区域前进速度 5 倍票 3', 0, 'event'),
             11001: ('免费区域前进速度 1.5 倍票', 0, 'free'),
-            30001: ('联动特殊功能票', 0, 'link'), 30002: ('每周区域前进 2 倍票', 0, 'weekly'),
+            30001: ('联动特殊功能票', 0, 'link'),
+            30002: ('每周区域前进 2 倍票', 0, 'weekly'),
             30003: ('旅行伙伴等级提升 5 倍票', 0, 'partner'),
         }
-        self.assertEqual(set(tt.TICKET_CATALOG), set(expected))
+        self.assertEqual(tt.DEFAULT_TICKET_ID, 5)
+        self.assertEqual(tt.TICKET_IDS, tuple(expected))
+        self.assertEqual(set(tt.TICKET_KIND_LABELS), {entry[2] for entry in expected.values()})
         for tid, (name, price, kind) in expected.items():
             info = tt.ticket_info(tid)
             self.assertEqual((info['name'], info['price'], info['kind']), (name, price, kind))
-        for bad in (0, 1, 7, 8, 9, 10001, 999999, True, '6', None):
+        for bad in (0, 1, 4, 6, 7, 8, 9, 10001, 999999, True, '5', None):
             with self.assertRaises(ValueError):
                 tt.ticket_info(bad)
+
+    def test_legacy_ticket_names_are_for_held_stock_only(self):
+        expected = {4: '区域前进速度 4 倍票（已移除）', 6: '区域前进速度 6 倍票（已移除）'}
+        self.assertEqual(tt.LEGACY_TICKET_NAMES, expected)
+        for tid, name in expected.items():
+            with self.subTest(ticket_id=tid):
+                row = dict(chargeId=tid, stock=1)
+                self.assertEqual(tt.held_ticket_summary([row]), [dict(row, name=name, validDate='')])
+                self.assertEqual(tt.held_ticket_summary([dict(row, stock=0)]), [])
+                with self.assertRaises(ValueError):
+                    tt.ticket_info(tid)
+                with self.assertRaises(ValueError):
+                    tt.build_payload(USER_ID, profile_response(), FakeContext(), 1797737696,
+                                     '2026-12-20 11:34:56.0', '2027-03-20 04:00:00', ticket_id=tid)
+
+    def test_account_item_plan_rejects_mixed_or_wrong_api_before_encoding(self):
+        for api, other in [('GetUserItemApi', {}), ('UpsertUserChargelogApi', {}),
+                           ('UpsertUserAllApi', {}),
+                           ('UpsertUserAllApi', {'ticket_update': object()}),
+                           ('UpsertUserAllApi', {'score_update': object()})]:
+            if other:
+                reason = '只能使用一种'
+            elif api != 'UpsertUserAllApi':
+                reason = '账号物品写入方案只能用于完整存档接口'
+            else:
+                reason = '账号物品写入仅允许已冻结并本人确认的单次方案'
+            with self.subTest(api=api, other=list(other)), self.assertRaisesRegex(ValueError, reason):
+                wire_components(api, {}, USER_ID, None, None, None, None,
+                                account_item_update=object(), **other)
 
     def test_write_cooldown_window_is_bounded_and_skipped_without_login_marker(self):
         session = FakeSession()
@@ -145,19 +177,26 @@ class TicketProtocolTests(unittest.TestCase):
         self.assertAlmostEqual(sum(sleeps), 45.0, places=6)
         self.assertTrue(sleeps and all(0 < s <= 1.0 for s in sleeps))
 
-    def test_all_ticket_types_build_payload_with_official_credit_num(self):
-        for tid, info in tt.TICKET_CATALOG.items():
+    def test_issuable_ticket_types_build_payload_with_official_credit_num(self):
+        self.assertEqual(len(tt.TICKET_CATALOG), 10)
+        self.assertEqual(tt.ISSUABLE_TICKET_IDS, tuple(tt.TICKET_CATALOG))
+        self.assertEqual(tt.ISSUABLE_TICKET_IDS, tt.TICKET_IDS)
+        for tid in tt.ISSUABLE_TICKET_IDS:
+            info = tt.ticket_info(tid)
             payload = tt.build_payload(USER_ID, profile_response(), FakeContext(), 1797737696,
                                        '2026-12-20 11:34:56.0', '2027-03-20 04:00:00', tid)
             self.assertEqual(payload['userChargelog']['chargeId'], tid)
             self.assertEqual(payload['userChargelog']['price'], info['price'], tid)
             self.assertEqual(payload['userCharge'], dict(chargeId=tid, stock=1, purchaseDate='2026-12-20 11:34:56.0',
                                                          validDate='2027-03-20 04:00:00'))
+            plan = tt.PreparedTicketGrant(tt.canonical(payload), USER_ID, tid, 1797737696,
+                                          '2026-12-20 11:34:56.0', '2027-03-20 04:00:00', approved=True)
+            plan.validate_wire(tt.API, payload, USER_ID)
 
     def test_prepared_wire_requires_approval_and_exactly_planned_payload(self):
         payload = tt.build_payload(USER_ID, profile_response(), FakeContext(), 1797737696,
                                    '2026-12-20 11:34:56.0', '2027-03-20 04:00:00')
-        plan = tt.PreparedTicketGrant(tt.canonical(payload), USER_ID, 6, 1797737696, '2026-12-20 11:34:56.0', '2027-03-20 04:00:00')
+        plan = tt.PreparedTicketGrant(tt.canonical(payload), USER_ID, 5, 1797737696, '2026-12-20 11:34:56.0', '2027-03-20 04:00:00')
         with self.assertRaisesRegex(ValueError, '最终确认'):
             plan.validate_wire(tt.API, payload, USER_ID)
         approved = tt.replace(plan, approved=True)
@@ -173,7 +212,7 @@ class TicketProtocolTests(unittest.TestCase):
         from official_game_readonly import decode_json
         payload = tt.build_payload(USER_ID, profile_response(), FakeContext(), 1797737696,
                                    '2026-12-20 11:34:56.0', '2027-03-20 04:00:00')
-        plan = tt.PreparedTicketGrant(tt.canonical(payload), USER_ID, 6, 1797737696,
+        plan = tt.PreparedTicketGrant(tt.canonical(payload), USER_ID, 5, 1797737696,
                                       '2026-12-20 11:34:56.0', '2027-03-20 04:00:00', approved=True)
         context = SimpleNamespace(origin='https://maimai-gm.wahlap.com:42081/Maimai2Servlet/', client_id=CID)
         key, iv, salt = b'k' * 32, b'i' * 16, 'synthetic-salt'
@@ -186,7 +225,7 @@ class TicketProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '单次方案'):
             wire_components(tt.API, payload, USER_ID, context, key, iv, salt)
         with self.assertRaisesRegex(ValueError, '最终确认'):
-            unapproved = tt.PreparedTicketGrant(plan.request_bytes, USER_ID, 6, 1797737696,
+            unapproved = tt.PreparedTicketGrant(plan.request_bytes, USER_ID, 5, 1797737696,
                                                 '2026-12-20 11:34:56.0', '2027-03-20 04:00:00')
             wire_components(tt.API, payload, USER_ID, context, key, iv, salt, ticket_update=unapproved)
 
@@ -195,7 +234,12 @@ class TicketProtocolTests(unittest.TestCase):
         now = datetime.now(timezone(timedelta(hours=8)))
         qr = 'SGWCMAID' + now.strftime('%y%m%d%H%M%S') + 'X' * 40
         calls = []
-        with patch.object(tt, 'require_ready', side_effect=lambda: calls.append('ready') or {}):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(player_authorization, 'ROOT', Path(tmp)),
+            patch.object(tt, 'require_ready', side_effect=lambda: calls.append('ready') or {}),
+        ):
+            (Path(tmp) / 'evidence').mkdir()
             with self.assertRaisesRegex(ValueError, '官服联网检查|最近一次机台联网检查|请先运行'):
                 player_authorization.exchange(qr, True, preflight_revision='ACCOUNT_TICKET_V2')
         self.assertEqual(calls, ['ready'])
@@ -254,7 +298,7 @@ class TicketApplyTests(unittest.TestCase):
         self.assertEqual(result['purchase_date'], '2026-12-20 11:34:56.0')
         self.assertEqual(result['valid_date'], '2027-03-20 04:00:00')
         self.assertEqual((result['ticket_id'], result['ticket_name'], result['price'], result['ticket_kind']),
-                         (6, '区域前进速度 6 倍票', 5, 'paid'))
+                         (5, '区域前进速度 5 倍票', 4, 'paid'))
         writes = [c for c in rpc.calls if c['api'] == tt.API]
         self.assertEqual(len(writes), 1)
         self.assertIsNotNone(writes[0]['ticket_update']); self.assertTrue(writes[0]['ticket_update'].approved)
@@ -263,8 +307,9 @@ class TicketApplyTests(unittest.TestCase):
         self.assertEqual(self.records[-1][1]['state'], 'VERIFIED')
         self.assertEqual(self.records[-1][1]['after_charges'][0]['stock'], 1)
 
-    def test_every_catalog_ticket_can_be_written_and_verified(self):
-        for tid, info in tt.TICKET_CATALOG.items():
+    def test_every_issuable_ticket_can_be_written_and_verified(self):
+        for tid in tt.ISSUABLE_TICKET_IDS:
+            info = tt.ticket_info(tid)
             with self.subTest(ticket_id=tid):
                 rpc = FakeRpc([])
                 result, _ = self.run_apply(rpc, ticket_id=tid)
@@ -282,7 +327,7 @@ class TicketApplyTests(unittest.TestCase):
         rpc = FakeRpc([dict(chargeId=3, stock=1, purchaseDate='2026-12-01 10:00:00.0', validDate='2027-03-01 04:00:00',
                             extNum1=0)])
         reviews = []
-        result, _ = self.run_apply(rpc, review=lambda summary, budget: reviews.append(summary) or True, ticket_id=6)
+        result, _ = self.run_apply(rpc, review=lambda summary, budget: reviews.append(summary) or True, ticket_id=5)
         self.assertEqual(result['state'], 'ACCOUNT_HAS_OTHER_TICKET')
         self.assertFalse(result['ticket_granted']); self.assertTrue(result['blocked_by_existing_ticket'])
         self.assertEqual(result['held_tickets'][0]['chargeId'], 3)
@@ -290,15 +335,31 @@ class TicketApplyTests(unittest.TestCase):
         self.assertEqual(reviews, [])
         self.assertEqual([c['api'] for c in rpc.calls if c['api'] == tt.API], [])
 
+    def test_removed_ticket_stock_blocks_without_review(self):
+        for tid in (4, 6):
+            with self.subTest(ticket_id=tid):
+                rpc = FakeRpc([dict(chargeId=tid, stock=1)])
+                result, _ = self.run_apply(rpc, review=lambda *_: self.fail('unexpected review'))
+                self.assertEqual(result['state'], 'ACCOUNT_HAS_OTHER_TICKET')
+                self.assertEqual(result['held_tickets'][0]['name'], f'区域前进速度 {tid} 倍票（已移除）')
+                self.assertFalse(result['ticket_write_attempted'])
+                self.assertNotIn(tt.API, [call['api'] for call in rpc.calls])
+
+    def test_event_and_link_tickets_show_catalog_names(self):
+        for tid in (10005, 10105, 10205, 30001):
+            with self.subTest(ticket_id=tid):
+                held = tt.held_ticket_summary([dict(chargeId=tid, stock=1)])
+                self.assertEqual(held[0]['name'], tt.ticket_info(tid)['name'])
+
     def test_unknown_ticket_id_stops_before_any_rpc(self):
-        for bad in (0, 1, 7, 999999, True, '6'):
+        for bad in (0, 1, 4, 6, 7, 999999, True, '5'):
             rpc = FakeRpc([])
             with self.assertRaisesRegex(ValueError, '不支持该票券编号'):
                 self.run_apply(rpc, ticket_id=bad)
             self.assertEqual(rpc.calls, [])
 
     def test_existing_stock_skips_review_and_write(self):
-        rpc = FakeRpc([dict(chargeId=6, stock=2, purchaseDate='2026-11-01 10:00:00.0', validDate='2027-01-30 04:00:00')])
+        rpc = FakeRpc([dict(chargeId=5, stock=2, purchaseDate='2026-11-01 10:00:00.0', validDate='2027-01-30 04:00:00')])
         reviews = []
         result, _ = self.run_apply(rpc, review=lambda summary, budget: reviews.append(summary) or True)
         self.assertEqual(result['state'], 'ALREADY_HAS_TICKET')
@@ -358,7 +419,10 @@ class TicketApplyTests(unittest.TestCase):
 class NoSideEffectTests(unittest.TestCase):
     def test_invalid_input_never_exchanges_qr_or_logs_in(self):
         ctx = FakeContext()
-        with patch.object(tt, 'require_ready', return_value={}),              patch.object(tt, 'ensure_context', return_value=ctx),              patch('psutil.process_iter', return_value=[]),              patch('player_authorization.exchange', side_effect=AssertionError('must not exchange')):
+        with (patch.object(tt, 'require_ready', return_value={}),
+              patch.object(tt, 'ensure_context', return_value=ctx),
+              patch.object(tt, '_is_game_running', return_value=False),
+              patch('player_authorization.exchange', side_effect=AssertionError('must not exchange'))):
             with self.assertRaisesRegex(ValueError, '授权'):
                 tt.run_ticket_grant('', False, lambda s, b: True)
             with self.assertRaisesRegex(ValueError, '登录码'):
@@ -375,7 +439,12 @@ class NoSideEffectTests(unittest.TestCase):
                                                  selected_profile='cabinet-2')).encode('utf-8')))
         qr = 'SGWCMAID' + datetime.now(timezone(timedelta(hours=8))).strftime('%y%m%d%H%M%S') + 'X' * 40
         fake_auth = dict(protected_record=str(path))
-        with patch.object(tt, 'require_ready', return_value={}),              patch.object(tt, 'ensure_context', return_value=FakeContext()),              patch('psutil.process_iter', return_value=[]),              patch('player_authorization.exchange', return_value=fake_auth),              patch.object(tt, 'OfficialRpc', side_effect=AssertionError('must not create rpc')),              patch.object(tt, 'PlayerSession', side_effect=AssertionError('must not start game login')):
+        with (patch.object(tt, 'require_ready', return_value={}),
+              patch.object(tt, 'ensure_context', return_value=FakeContext()),
+              patch.object(tt, '_is_game_running', return_value=False),
+              patch('player_authorization.exchange', return_value=fake_auth),
+              patch.object(tt, 'OfficialRpc', side_effect=AssertionError('must not create rpc')),
+              patch.object(tt, 'PlayerSession', side_effect=AssertionError('must not start game login'))):
             with self.assertRaisesRegex(ValueError, '绑定不一致'):
                 tt.run_ticket_grant(qr, True, lambda s, b: True, expected_user_id=USER_ID)
         self.assertTrue(Path(str(path).replace('.dpapi', '.used')).is_file())
@@ -403,9 +472,9 @@ class NoSideEffectTests(unittest.TestCase):
                                                                 held_tickets=[dict(chargeId=3, name='区域前进速度 3 倍票', stock=1)]))
             self.assertNotIn('回读核验通过', message)
             self.assertNotIn('已写入真实账号', message)
-        held = AccountToolController.result_message(dict(state='ACCOUNT_HAS_OTHER_TICKET', ticket_name='区域前进速度 6 倍票', logout_confirmed=True,
+        held = AccountToolController.result_message(dict(state='ACCOUNT_HAS_OTHER_TICKET', ticket_name='区域前进速度 5 倍票', logout_confirmed=True,
                                                          held_tickets=[dict(chargeId=3, name='区域前进速度 3 倍票', stock=1)]))
-        self.assertIn('区域前进速度 3 倍票', held); self.assertIn('没有写入区域前进速度 6 倍票', held)
+        self.assertIn('区域前进速度 3 倍票', held); self.assertIn('没有写入区域前进速度 5 倍票', held)
 
 
 if __name__ == '__main__':

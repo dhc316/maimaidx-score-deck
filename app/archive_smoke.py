@@ -30,8 +30,11 @@ def run_archive_smoke(app,capture):
     a.unlock_id.set(str(row['music_id']));a.unlock_master.set(True);a.remaster.set(True)
     with patch('archive_ui.messagebox.askyesno',return_value=True):a.unlock()
     wait(lambda:not a.writing and a.core.overview(uid)['unlockedSongs']==1)
+    a.mile_amount.set('2500')
+    with patch('archive_ui.messagebox.askyesno',return_value=True):a.grant_mile()
+    wait(lambda:not a.writing and a.core.overview(uid)['mileStock']==2500)
     assert a.core.overview(uid)['counts']['music']==0
-    wait(lambda:'有效库存 2 张' in a.inventory_label.cget('text'))
+    wait(lambda:'有效库存 2 张' in a.inventory_label.cget('text') and '舞里程 2500' in a.inventory_label.cget('text'))
     capture('archive-tools')
     # Synthetic snapshot contains no real player, login token or device identity.
     datasets={}

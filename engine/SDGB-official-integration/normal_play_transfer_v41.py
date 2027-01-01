@@ -51,21 +51,7 @@ class NormalFinishSession(PlayerSession):
         if not self.normal_logout_confirmed or self.state!='CLOSED':raise ValueError('没有本次已确认的正常结算退出')
         # Read-only access using the SAME normal-auth HTTP cookie jar after logout.
         # No old-cookie import, fabricated player state or second login is used.
-        index=0;seen=set();rows=[]
-        for _ in range(64):
-            self.budget.require(5)
-            if index in seen:raise ProtocolError('分页游标循环')
-            seen.add(index);page=self.rpc.call('GetUserMusicApi',dict(userId=self.user_id,nextIndex=index,maxCount=self.context.max_music_count),self.user_id,self.budget)
-            if type(page.get('userId')) is not int or page['userId']!=self.user_id or type(page.get('nextIndex')) is not int or page['nextIndex']<0:raise ProtocolError('成绩分页身份或游标异常')
-            music=page.get('userMusicList')
-            if music is None:music=[]
-            if not isinstance(music,list):raise ProtocolError('成绩列表类型异常')
-            for item in music:
-                if not isinstance(item,dict) or not isinstance(item.get('userMusicDetailList'),list):raise ProtocolError('成绩行类型异常')
-                rows.extend(item['userMusicDetailList'])
-            index=page['nextIndex']
-            if index==0:return rows
-        raise ProtocolError('分页超出上限')
+        return self._music_pages()
 
 def apply_once(session,case,review,notify=lambda text:None,directory=None,ctx=None):
     if not isinstance(session,NormalFinishSession) or not session.owns_session or session.state!='LOGGED_IN' or not callable(review):raise ValueError('需要本修订正常登录及本人确认')
@@ -111,11 +97,11 @@ def apply_once(session,case,review,notify=lambda text:None,directory=None,ctx=No
 
 def run_transfer(qr,consent,review,notify=lambda text:None):
     from player_authorization import exchange,protect
-    import psutil
+    from official_player_session import is_game_running
     if consent is not True or not callable(review):raise ValueError('需要本人授权及预览确认')
     require_ready();case=load_case();key=attempt_key(case,base.legacy.expected_identity())
     if any((DIRECTORY/(key+s)).exists() for s in ('.dpapi','.reserved')):raise ValueError('V4.1已有提交登记，不消耗二维码')
-    if any(p.name().lower()=='sinmai.exe' for p in psutil.process_iter()):raise ValueError('请先正常退出游戏；未交换二维码')
+    if is_game_running():raise ValueError('请先正常退出游戏；未交换二维码')
     context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(120)
     auth=exchange(qr,True,preflight_revision=base.MODE);path=Path(auth['protected_record']);secret=json.loads(protect(path.read_bytes(),decrypt=True))
     with path.with_suffix('.used').open('x',encoding='utf-8') as f:f.write('Consumed once by normal-finish V4.1.\n')

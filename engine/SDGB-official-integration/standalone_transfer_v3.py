@@ -179,17 +179,17 @@ def apply_once(session,case,review,notify=lambda text:None,directory=None):
 
 def latest_context():
     files=sorted((ROOT/'evidence').glob('*-health-*.json'))
-    if not files or time.time()-files[-1].stat().st_mtime>1200:raise ValueError('机台联网检查已过期；先刷新，不消耗登录码')
+    if not files or not 0<=time.time()-files[-1].stat().st_mtime<1200:raise ValueError('机台联网检查已过期；先刷新，不消耗登录码')
     return MachineContext.from_health(json.loads(files[-1].read_text(encoding='utf-8')))
 
 def run_transfer(qr,consent,review,notify=lambda text:None):
     from player_authorization import exchange,protect
-    import psutil
+    from official_player_session import is_game_running
     if consent is not True or not callable(review):raise ValueError('需要本人授权及差分确认')
     require_ready();context=latest_context()
     key=sha(canonical([MODE,expected_identity(),offline_plan(load_case())['case_fingerprint']]))
     if any((ROOT/'private/server-snapshot-v3'/(key+suffix)).exists() for suffix in ('.dpapi','.reserved')):raise ValueError('本修订已有提交登记；先核对结果，不消耗新二维码')
-    if any(p.name().lower()=='sinmai.exe' for p in psutil.process_iter()):raise ValueError('请先正常关闭旧游戏，再在本窗口使用新鲜二维码；本次未交换登录码')
+    if is_game_running():raise ValueError('请先正常关闭旧游戏，再在本窗口使用新鲜二维码；本次未交换登录码')
     budget=QrBudget.from_qr(qr);budget.require(120)
     notify('使用原通信库正常验证本轮新二维码，不启动旧游戏……')
     auth=exchange(qr,True,preflight_revision=MODE);secret_path=Path(auth['protected_record']);secret=json.loads(protect(secret_path.read_bytes(),decrypt=True))

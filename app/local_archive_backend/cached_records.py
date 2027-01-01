@@ -1,13 +1,14 @@
 # Adapted from the user-provided SDGB_usefultool backend; see ORIGIN.md.
 """Read-only, account-scoped browsing of the last successfully synced snapshot."""
 import json
+import time
 from flask import current_app, has_app_context
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from functools import lru_cache
 from pathlib import Path
-from sqlalchemy import String, cast, or_, and_, tuple_
+from sqlalchemy import String, cast, or_, and_, tuple_, select, func, case
 from . import settings
-from .dbmodels import db, User, UserMusic, UserMap, UserItem, UserCharacter, UserCourse, UserLoginBonus, UserOption
+from .dbmodels import db, User, UserMusic, UserMap, UserItem, UserCharacter, UserCourse, UserLoginBonus, UserOption, LocalTicket
 
 DATASETS = {
     'music': (UserMusic, 'musicId', 'achievement', ('musicId', 'achievement', 'deluxscoreMax', 'playCount', 'level')),
@@ -20,7 +21,7 @@ DATASETS = {
 ITEM_NAMES = {1: '姓名框', 2: '称号', 3: '头像', 4: '礼物', 5: '乐曲解锁',
               6: 'MASTER 解锁', 7: 'Re:MASTER 解锁', 8: '特殊谱面解锁', 9: '旅行伙伴',
               10: '搭档', 11: '背景', 12: '功能票', 13: '里程', 14: '亲密度道具', 15: '钥匙'}
-PROFILE_EXCLUDED = {'accessCode', 'lastClientId', 'lastAllNetId', 'lastPlaceId', 'lastRegionId'}
+PROFILE_EXCLUDED = {'accessCode', 'lastClientId', 'lastAllNetId', 'lastPlaceId', 'lastRegionId', 'friendCode'}
 
 
 class CachedQueryError(Exception):
@@ -56,7 +57,7 @@ def integer(params, key, default, minimum=0, maximum=2147483647):
         raise CachedQueryError(key + ' 参数无效')
     try:
         result = int(value)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         raise CachedQueryError(key + ' 参数无效')
     if str(result) != str(value) or not minimum <= result <= maximum:
         raise CachedQueryError(key + ' 参数超出范围')
@@ -121,7 +122,8 @@ def browse_records(user_id, dataset, params):
                     raise InvalidOperation
             except (InvalidOperation, ValueError):
                 raise CachedQueryError('最低达成率应在 0 到 101 之间')
-            query = query.filter(UserMusic.achievement >= int(minimum * 10000))
+            threshold = minimum.quantize(Decimal('0.0001'), rounding=ROUND_CEILING)
+            query = query.filter(UserMusic.achievement >= int(threshold * 10000))
     elif dataset == 'maps':
         state = params.get('state', '')
         predicates = {'locked': model.isLock.is_(True), 'active': and_(model.isLock.is_(False), model.isComplete.is_(False)),
@@ -135,10 +137,19 @@ def browse_records(user_id, dataset, params):
                               for (kind,) in db.session.query(UserItem.itemKind).filter_by(userId=user_id).distinct().order_by(UserItem.itemKind).all()]
         if params.get('itemKind', '') != '':
             query = query.filter_by(itemKind=integer(params, 'itemKind', 0, minimum=1, maximum=255))
-        query = flag_filter(query, model, params, 'isValid')
+        # The item mirror is a write-time snapshot. Apply expiry before
+        # filtering, counting and pagination, without mutating the archive.
+        active = (select(func.coalesce(func.sum(LocalTicket.stock), 0))
+                  .where(LocalTicket.userId == user_id, LocalTicket.ticketId == model.itemId,
+                         LocalTicket.expiresAt > int(time.time())).scalar_subquery())
+        stock = case((model.itemKind == 12, active), else_=model.stock)
+        valid = case((model.itemKind == 12, active > 0), else_=model.isValid)
+        query = query.add_columns(stock, valid)
+        if params.get('isValid', '') != '':
+            query = query.filter(valid == bool(integer(params, 'isValid', 0, maximum=1)))
         if params.get('owned', '') != '':
             owned = integer(params, 'owned', 0, maximum=1)
-            query = query.filter(model.stock > 0 if owned else model.stock == 0)
+            query = query.filter(stock > 0 if owned else stock == 0)
     elif dataset == 'characters':
         if params.get('minLevel', '') != '':
             query = query.filter(model.level >= integer(params, 'minLevel', 0, maximum=100000))
@@ -183,7 +194,7 @@ def browse_records(user_id, dataset, params):
     direction = params.get('direction', 'desc')
     if not isinstance(sort, str) or not isinstance(direction, str) or sort not in sorts or direction not in {'asc', 'desc'}:
         raise CachedQueryError('排序参数无效')
-    column = getattr(model, sort)
+    column = stock if dataset == 'items' and sort == 'stock' else getattr(model, sort)
     query = query.order_by(column.desc() if direction == 'desc' else column.asc(), getattr(model, id_key).asc(), model.id.asc())
     total = query.count()
     pages = max(1, (total + page_size - 1) // page_size)
@@ -191,10 +202,13 @@ def browse_records(user_id, dataset, params):
     rows = query.offset((page - 1) * page_size).limit(page_size).all()
     items = []
     for row in rows:
+        if dataset == 'items':
+            row, current_stock, current_valid = row
         item = {column.name: getattr(row, column.name) for column in model.__table__.columns
                 if column.name not in {'id', 'userId', 'extNum1', 'extNum2'}}
         item['catalog'] = _info(catalog, dataset, row, id_key)
         if dataset == 'items':
+            item.update(stock=current_stock, isValid=bool(current_valid))
             item['kindName'] = ITEM_NAMES.get(row.itemKind, '其他类型 ' + str(row.itemKind))
         if dataset == 'characters':
             team = user.charaSlot

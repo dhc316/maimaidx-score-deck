@@ -13,12 +13,23 @@ from .locking import player_operation
 from .cached_records import catalog_data
 
 TICKETS = {
-    2: '区域前进速度 2 倍票', 3: '区域前进速度 3 倍票', 4: '区域前进速度 4 倍票',
-    5: '区域前进速度 5 倍票', 6: '区域前进速度 6 倍票',
-    10005: '活动区域前进速度 5 倍票 A', 10105: '活动区域前进速度 5 倍票 B',
-    10205: '活动区域前进速度 5 倍票 C', 11001: '区域前进速度 1.5 倍票',
+    2: '区域前进速度 2 倍票', 3: '区域前进速度 3 倍票',
+    5: '区域前进速度 5 倍票',
+    10005: '活动区域前进速度 5 倍票 1',
+    10105: '活动区域前进速度 5 倍票 2',
+    10205: '活动区域前进速度 5 倍票 3',
+    11001: '免费区域前进速度 1.5 倍票',
     30001: '联动特殊功能票',
+    30002: '每周区域前进 2 倍票',
+    30003: '旅行伙伴等级提升 5 倍票',
 }
+LEGACY_TICKETS = {
+    4: '区域前进速度 4 倍票（已移除）',
+    6: '区域前进速度 6 倍票（已移除）',
+}
+MILE_ITEM_KIND = 13
+MILE_ITEM_ID = 1
+MAX_MILE_STOCK = 99999
 UNLOCK_KINDS = {'music': 5, 'master': 6, 'remaster': 7}
 
 
@@ -127,6 +138,27 @@ def grant_ticket(user_id, params):
     return _apply(user_id, 'grant_ticket', payload, params.get('operationId'), mutate)
 
 
+def _mile_stock(user_id):
+    row = UserItem.query.filter_by(userId=user_id, itemKind=MILE_ITEM_KIND,
+                                   itemId=MILE_ITEM_ID, isValid=True).first()
+    return row.stock if row else 0
+
+
+def grant_mile(user_id, params):
+    require_local()
+    amount = integer(params.get('amount'), '舞里程数量', 1, MAX_MILE_STOCK)
+
+    def mutate(stamp):
+        current = _mile_stock(user_id)
+        total = current + amount
+        if total > MAX_MILE_STOCK:
+            raise LocalActionError('舞里程有效库存不能超过 99999')
+        _mirror_item(user_id, MILE_ITEM_KIND, MILE_ITEM_ID, total, stamp)
+        return {'amount': amount, 'beforeStock': current, 'afterStock': total}
+
+    return _apply(user_id, 'grant_mile', {'amount': amount}, params.get('operationId'), mutate)
+
+
 def unlock_song(user_id, params):
     require_local()
     music_id = integer(params.get('musicId'), '歌曲编号', 1, 999999)
@@ -156,7 +188,7 @@ def ticket_inventory(user_id, include_expired=False):
     require_local()
     now = int(time.time())
     rows = LocalTicket.query.filter_by(userId=user_id).order_by(LocalTicket.expiresAt.asc(), LocalTicket.id.asc()).all()
-    batches = [{'batchId': row.id, 'chargeId': row.ticketId, 'name': TICKETS.get(row.ticketId, str(row.ticketId)),
+    batches = [{'batchId': row.id, 'chargeId': row.ticketId, 'name': TICKETS.get(row.ticketId) or LEGACY_TICKETS.get(row.ticketId) or str(row.ticketId),
                 'stock': row.stock, 'purchaseDate': _date(row.issuedAt), 'validDate': _date(row.expiresAt),
                 'expiresAt': row.expiresAt, 'expired': row.expiresAt <= now, 'source': 'local'}
                for row in rows if include_expired or row.expiresAt > now]
@@ -187,6 +219,7 @@ def state(user_id, params):
                for row in history_query.order_by(LocalOperation.id.desc()).offset((page - 1) * 20).limit(20).all()]
     return {'mode': settings.mode, 'cacheReady': db.session.get(User, user_id) is not None,
             'tickets': ticket_inventory(user_id, bool(flag)), 'unlocks': unlocks,
+            'mileStock': _mile_stock(user_id),
             'ticketTypes': [{'id': key, 'name': value} for key, value in TICKETS.items()],
             'songs': [{'id': int(key), 'name': value.get('name', '歌曲 #' + key)} for key, value in music.items()
                       if key.isdigit() and isinstance(value, dict)],
@@ -204,6 +237,14 @@ def merge_local_items(user_id, kind, baseline):
         for batch in LocalTicket.query.filter_by(userId=user_id).filter(LocalTicket.expiresAt > int(time.time())).all():
             totals[batch.ticketId] = totals.get(batch.ticketId, 0) + batch.stock
         rows = {identity: dict(itemKind=12, itemId=identity, stock=stock, isValid=True) for identity, stock in totals.items()}
+    elif kind == MILE_ITEM_KIND:
+        grants = LocalOperation.query.filter_by(userId=user_id, action='grant_mile')
+        amount = sum(payload['amount'] for (payload,) in grants.with_entities(LocalOperation.payload))
+        if amount:
+            previous = rows.get(MILE_ITEM_ID, {})
+            stock = previous.get('stock', 0) if previous.get('isValid', True) else 0
+            rows[MILE_ITEM_ID] = dict(itemKind=kind, itemId=MILE_ITEM_ID,
+                                      stock=min(MAX_MILE_STOCK, stock + amount), isValid=True)
     elif kind in UNLOCK_KINDS.values():
         for unlock in LocalSongUnlock.query.filter_by(userId=user_id, itemKind=kind).all():
             previous = rows.get(unlock.musicId, {})

@@ -1,0 +1,326 @@
+[
+  {
+    "music_id": 412,
+    "title": "イノコリ先生",
+    "level": 3,
+    "circle_plus_2027": 12.7,
+    "magical_170": 12.9,
+    "circle_plus_rate": 127,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 637,
+    "title": "ないせんのうた",
+    "level": 3,
+    "circle_plus_2027": 12.7,
+    "magical_170": 12.8,
+    "circle_plus_rate": 127,
+    "magical_rate": 128
+  },
+  {
+    "music_id": 650,
+    "title": "Let's Go Away",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 12.9,
+    "circle_plus_rate": 128,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 741,
+    "title": "インビジブル",
+    "level": 4,
+    "circle_plus_2027": 13.7,
+    "magical_170": 13.8,
+    "circle_plus_rate": 137,
+    "magical_rate": 138
+  },
+  {
+    "music_id": 756,
+    "title": "CYBER Sparks",
+    "level": 4,
+    "circle_plus_2027": 13.8,
+    "magical_170": 13.9,
+    "circle_plus_rate": 138,
+    "magical_rate": 139
+  },
+  {
+    "music_id": 838,
+    "title": "最終鬼畜妹フランドール・S",
+    "level": 4,
+    "circle_plus_2027": 13.7,
+    "magical_170": 13.8,
+    "circle_plus_rate": 137,
+    "magical_rate": 138
+  },
+  {
+    "music_id": 853,
+    "title": "前前前世",
+    "level": 2,
+    "circle_plus_2027": 9.0,
+    "magical_170": 10.7,
+    "circle_plus_rate": 90,
+    "magical_rate": 107
+  },
+  {
+    "music_id": 853,
+    "title": "前前前世",
+    "level": 3,
+    "circle_plus_2027": 13.0,
+    "magical_170": 13.3,
+    "circle_plus_rate": 130,
+    "magical_rate": 133
+  },
+  {
+    "music_id": 10560,
+    "title": "回レ！雪月花",
+    "level": 3,
+    "circle_plus_2027": 12.5,
+    "magical_170": 12.7,
+    "circle_plus_rate": 125,
+    "magical_rate": 127
+  },
+  {
+    "music_id": 11061,
+    "title": "アマツキツネ",
+    "level": 3,
+    "circle_plus_2027": 11.9,
+    "magical_170": 12.5,
+    "circle_plus_rate": 119,
+    "magical_rate": 125
+  },
+  {
+    "music_id": 11087,
+    "title": "幾望の月",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 12.9,
+    "circle_plus_rate": 128,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 11105,
+    "title": "ワードワードワード",
+    "level": 3,
+    "circle_plus_2027": 13.4,
+    "magical_170": 13.7,
+    "circle_plus_rate": 134,
+    "magical_rate": 137
+  },
+  {
+    "music_id": 11132,
+    "title": "表裏一体",
+    "level": 3,
+    "circle_plus_2027": 12.9,
+    "magical_170": 13.2,
+    "circle_plus_rate": 129,
+    "magical_rate": 132
+  },
+  {
+    "music_id": 11136,
+    "title": "Oath Act",
+    "level": 3,
+    "circle_plus_2027": 12.5,
+    "magical_170": 12.6,
+    "circle_plus_rate": 125,
+    "magical_rate": 126
+  },
+  {
+    "music_id": 11138,
+    "title": "Drive Your Fire",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 13.0,
+    "circle_plus_rate": 128,
+    "magical_rate": 130
+  },
+  {
+    "music_id": 11139,
+    "title": "wheel",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 13.0,
+    "circle_plus_rate": 128,
+    "magical_rate": 130
+  },
+  {
+    "music_id": 11147,
+    "title": "Saika",
+    "level": 3,
+    "circle_plus_2027": 12.7,
+    "magical_170": 12.6,
+    "circle_plus_rate": 127,
+    "magical_rate": 126
+  },
+  {
+    "music_id": 11168,
+    "title": "シアトリカル・ケース",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 12.9,
+    "circle_plus_rate": 128,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 11201,
+    "title": "絡繰りドール",
+    "level": 3,
+    "circle_plus_2027": 12.9,
+    "magical_170": 13.1,
+    "circle_plus_rate": 129,
+    "magical_rate": 131
+  },
+  {
+    "music_id": 11262,
+    "title": "永遠にゲームで対戦したいキリタン",
+    "level": 3,
+    "circle_plus_2027": 12.8,
+    "magical_170": 12.9,
+    "circle_plus_rate": 128,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 11441,
+    "title": "終焉逃避行",
+    "level": 3,
+    "circle_plus_2027": 12.9,
+    "magical_170": 13.0,
+    "circle_plus_rate": 129,
+    "magical_rate": 130
+  },
+  {
+    "music_id": 11455,
+    "title": "[X]",
+    "level": 3,
+    "circle_plus_2027": 13.7,
+    "magical_170": 13.8,
+    "circle_plus_rate": 137,
+    "magical_rate": 138
+  },
+  {
+    "music_id": 11881,
+    "title": "Magical Paradox",
+    "level": 3,
+    "circle_plus_2027": 13.8,
+    "magical_170": 13.9,
+    "circle_plus_rate": 138,
+    "magical_rate": 139
+  },
+  {
+    "music_id": 11899,
+    "title": "イーヴィルガール",
+    "level": 3,
+    "circle_plus_2027": 13.8,
+    "magical_170": 13.9,
+    "circle_plus_rate": 138,
+    "magical_rate": 139
+  },
+  {
+    "music_id": 11917,
+    "title": "Eureka",
+    "level": 3,
+    "circle_plus_2027": 14.1,
+    "magical_170": 14.2,
+    "circle_plus_rate": 141,
+    "magical_rate": 142
+  },
+  {
+    "music_id": 11920,
+    "title": "Hurtling Boys",
+    "level": 3,
+    "circle_plus_2027": 14.5,
+    "magical_170": 14.6,
+    "circle_plus_rate": 145,
+    "magical_rate": 146
+  },
+  {
+    "music_id": 11923,
+    "title": "拝啓、最高の思い出たち",
+    "level": 3,
+    "circle_plus_2027": 13.0,
+    "magical_170": 13.2,
+    "circle_plus_rate": 130,
+    "magical_rate": 132
+  },
+  {
+    "music_id": 11928,
+    "title": "化けの花",
+    "level": 3,
+    "circle_plus_2027": 13.4,
+    "magical_170": 13.6,
+    "circle_plus_rate": 134,
+    "magical_rate": 136
+  },
+  {
+    "music_id": 11936,
+    "title": "Let's ミクササイズ！！",
+    "level": 3,
+    "circle_plus_2027": 13.8,
+    "magical_170": 13.9,
+    "circle_plus_rate": 138,
+    "magical_rate": 139
+  },
+  {
+    "music_id": 11946,
+    "title": "零號車輛",
+    "level": 3,
+    "circle_plus_2027": 14.6,
+    "magical_170": 14.7,
+    "circle_plus_rate": 146,
+    "magical_rate": 147
+  },
+  {
+    "music_id": 11950,
+    "title": "ラプラスショコラ",
+    "level": 3,
+    "circle_plus_2027": 12.9,
+    "magical_170": 13.0,
+    "circle_plus_rate": 129,
+    "magical_rate": 130
+  },
+  {
+    "music_id": 11951,
+    "title": "サイエンス",
+    "level": 3,
+    "circle_plus_2027": 13.0,
+    "magical_170": 12.9,
+    "circle_plus_rate": 130,
+    "magical_rate": 129
+  },
+  {
+    "music_id": 11955,
+    "title": "ソテリア",
+    "level": 3,
+    "circle_plus_2027": 14.1,
+    "magical_170": 14.0,
+    "circle_plus_rate": 141,
+    "magical_rate": 140
+  },
+  {
+    "music_id": 11975,
+    "title": "BOW AND ARROW （アニメ・オープニングver.）",
+    "level": 4,
+    "circle_plus_2027": 13.2,
+    "magical_170": 13.3,
+    "circle_plus_rate": 132,
+    "magical_rate": 133
+  },
+  {
+    "music_id": 11987,
+    "title": "奇々解体",
+    "level": 3,
+    "circle_plus_2027": 13.2,
+    "magical_170": 13.4,
+    "circle_plus_rate": 132,
+    "magical_rate": 134
+  },
+  {
+    "music_id": 11988,
+    "title": "雑魚",
+    "level": 3,
+    "circle_plus_2027": 13.1,
+    "magical_170": 13.3,
+    "circle_plus_rate": 131,
+    "magical_rate": 133
+  }
+]

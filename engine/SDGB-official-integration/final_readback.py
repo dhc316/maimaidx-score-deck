@@ -35,12 +35,12 @@ def assess(before,partial,body,receipt,normal_logout_confirmed):
     if 'rows' in after:
         old=index_music(before['rows']);now=index_music(after['rows'])
         result['target_exact']=target in now and canonical(now[target])==canonical(expected)
-        result['unrelated_music_unchanged']=old.keys()==now.keys() and all(canonical(v)==canonical(now[k]) for k,v in old.items() if k!=target)
+        result['unrelated_music_unchanged']=set(now)==set(old)|{target} and all(canonical(v)==canonical(now[k]) for k,v in old.items() if k!=target)
     if set(before)<=set(after):
         try:result['full_verification']=base.verify(before,after,body);result['full_readback_verified']=result['full_verification']['verified']
         except Exception as e:result['full_verification_error_type']=type(e).__name__
-    accepted=receipt is not None and type(receipt.get('returnCode')) is int and receipt['returnCode']==1
-    result['score_upload_succeeded']=accepted and normal_logout_confirmed is True and result['target_exact']
+    accepted=isinstance(receipt,dict) and type(receipt.get('returnCode')) is int and receipt['returnCode']==1
+    result['score_upload_succeeded']=accepted and normal_logout_confirmed is True and result['target_exact'] and result['unrelated_music_unchanged'] is True
     if result['score_upload_succeeded']:
         result['state']='VERIFIED' if result['full_readback_verified'] else ('SCORE_VERIFIED_PROFILE_UNAVAILABLE' if 'profile' not in after else 'SCORE_VERIFIED_PARTIAL_READBACK')
     elif accepted:result['state']='ACCEPTED_TARGET_NOT_MATCHED' if result['score_readback_available'] else 'ACCEPTED_READBACK_UNAVAILABLE'
@@ -68,4 +68,4 @@ def result_message(result):
         text='保存接口返回1，但目标成绩/次数回读未匹配，本次未确认保存。完整服务端回执见历史记录。'
         if not (result.get('verification') or {}).get('profile_readback_available',True):text+=' 个人资料回读为null/不可用是另一项问题，并非官服返回了具体拒绝原因。'
         return text
-    return '尚未确认成绩保存：'+result.get('state','UNKNOWN')+'；返回码 '+str(result.get('return_code'))+'。'+result.get('error','')
+    return '尚未确认成绩保存：'+str(result.get('state') or 'UNKNOWN')+'；返回码 '+str(result.get('return_code'))+'。'+str(result.get('error') or '')

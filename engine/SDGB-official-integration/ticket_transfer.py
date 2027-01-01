@@ -29,14 +29,11 @@ MAX_CHARGE_ROWS = 10000
 DIRECTORY = ROOT / 'private/account-tickets'
 EVIDENCE = ROOT / 'evidence'
 
-# 1.55.01 Ticket.xml creditNum values. For paid tickets 2..6 the recorded price
-# is N-1; event/free/link/weekly/partner tickets record 0.
+# Catalog metadata does not establish eligibility for limited-time tickets.
 TICKET_CATALOG = {
     2: dict(name='区域前进速度 2 倍票', price=1, kind='paid'),
     3: dict(name='区域前进速度 3 倍票', price=2, kind='paid'),
-    4: dict(name='区域前进速度 4 倍票', price=3, kind='paid'),
     5: dict(name='区域前进速度 5 倍票', price=4, kind='paid'),
-    6: dict(name='区域前进速度 6 倍票', price=5, kind='paid'),
     10005: dict(name='活动区域前进速度 5 倍票 1', price=0, kind='event'),
     10105: dict(name='活动区域前进速度 5 倍票 2', price=0, kind='event'),
     10205: dict(name='活动区域前进速度 5 倍票 3', price=0, kind='event'),
@@ -45,11 +42,17 @@ TICKET_CATALOG = {
     30002: dict(name='每周区域前进 2 倍票', price=0, kind='weekly'),
     30003: dict(name='旅行伙伴等级提升 5 倍票', price=0, kind='partner'),
 }
+# Read-only display names for expired/retired tickets if already present on an account.
+LEGACY_TICKET_NAMES = {
+    4: '区域前进速度 4 倍票（已移除）',
+    6: '区域前进速度 6 倍票（已移除）',
+}
 TICKET_IDS = tuple(TICKET_CATALOG)
-DEFAULT_TICKET_ID = 6
+ISSUABLE_TICKET_IDS = TICKET_IDS
+DEFAULT_TICKET_ID = 5
 TICKET_KIND_LABELS = {
-    'paid': '付费票', 'event': '活动票', 'free': '免费票',
-    'link': '联动票', 'weekly': '每周票', 'partner': '旅行伙伴票',
+    'paid': '付费票', 'event': '活动票', 'free': '免费票', 'link': '联动票',
+    'weekly': '每周票', 'partner': '旅行伙伴票',
 }
 
 
@@ -59,6 +62,10 @@ def ticket_info(ticket_id):
     info = TICKET_CATALOG[ticket_id]
     return dict(id=ticket_id, name=info['name'], price=info['price'], kind=info['kind'],
                 kind_label=TICKET_KIND_LABELS[info['kind']])
+
+
+def _issuable_ticket(ticket_id):
+    return ticket_info(ticket_id)
 
 _PURCHASE_RE = re.compile(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d$')
 _VALID_RE = re.compile(r'^\d{4}-\d{2}-\d{2} 04:00:00$')
@@ -94,7 +101,7 @@ def local_readiness():
 
 def latest_context():
     files = sorted((ROOT / 'evidence').glob('*-health-*.json'))
-    if not files or time.time() - files[-1].stat().st_mtime > 1200:
+    if not files or not 0 <= time.time() - files[-1].stat().st_mtime < 1200:
         raise ValueError('机台联网检查已过期；先刷新，不消耗登录码')
     from official_player_session import MachineContext
     return MachineContext.from_health(json.loads(files[-1].read_text(encoding='utf-8')))
@@ -136,7 +143,7 @@ def require_ready():
     local_readiness()
     latest_context()
     return dict(mode=MODE, stock=TICKET_STOCK, valid_days=TICKET_VALID_DAYS,
-                tickets=[ticket_info(tid) for tid in TICKET_IDS])
+                tickets=[ticket_info(tid) for tid in ISSUABLE_TICKET_IDS])
 
 
 def scan_charge_list(response, user_id):
@@ -146,10 +153,11 @@ def scan_charge_list(response, user_id):
         raise ProtocolError('票券列表响应身份不匹配', reason_code='UID_MISMATCH_OR_NULL')
     rows = response.get('userChargeList')
     if rows is None:
-        if response.get('length') == 0:
+        if type(response.get('length')) is int and response['length'] == 0:
             return []
         raise ProtocolError('票券列表缺失或长度无效', reason_code='CHARGE_LIST_MISSING')
-    if not isinstance(rows, list) or len(rows) > MAX_CHARGE_ROWS:
+    if (not isinstance(rows, list) or len(rows) > MAX_CHARGE_ROWS or
+            ('length' in response and (type(response['length']) is not int or response['length'] != len(rows)))):
         raise ProtocolError('票券列表类型或数量异常', reason_code='CHARGE_LIST_INVALID')
     clean = []
     for row in rows:
@@ -214,10 +222,10 @@ def wait_for_write_window(session, notify=lambda text: None, sleep=time.sleep, m
 
 def ticket_dates(now_epoch, timezone_offset):
     """Match the installed 1.55 client: purchase yyyy-MM-dd HH:mm:ss.f, valid = local-4h+90d at 04:00."""
-    if not isinstance(now_epoch, (int, float)) or now_epoch <= 0:
+    if type(now_epoch) not in (int,float) or not 0 < now_epoch < 253402300800 - (TICKET_VALID_DAYS+1)*86400:
         raise ValueError('当前时间无效')
-    offset = int(timezone_offset)
-    if not -24 * 3600 < offset < 24 * 3600:
+    offset = timezone_offset
+    if type(offset) is not int or not -24 * 3600 < offset < 24 * 3600:
         raise ValueError('机台时区偏移无效')
     tz = timezone(timedelta(seconds=offset))
     now = datetime.fromtimestamp(float(now_epoch), tz)
@@ -229,7 +237,7 @@ def ticket_dates(now_epoch, timezone_offset):
 def build_payload(user_id, profile_response, context, login_date_time, purchase_date, valid_date, ticket_id=DEFAULT_TICKET_ID):
     if type(user_id) is not int or user_id <= 0:
         raise ValueError('玩家身份无效')
-    ticket = ticket_info(ticket_id)
+    ticket = _issuable_ticket(ticket_id)
     if type(login_date_time) is not int or login_date_time <= 0:
         raise ValueError('缺少正常登录时间，不能构造票券请求')
     if not isinstance(profile_response, dict) or not isinstance(profile_response.get('userData'), dict):
@@ -286,20 +294,22 @@ class PreparedTicketGrant:
     def validate_wire(self, api, payload, user_id):
         if self.approved is not True:
             raise ValueError('缺少本人最终确认，未发送票券写入')
-        if api != API or user_id != self.user_id:
+        if (api != API or type(user_id) is not int or user_id <= 0 or type(self.user_id) is not int
+                or user_id != self.user_id or not isinstance(payload, dict)
+                or type(payload.get('userId')) is not int or payload['userId'] != user_id):
             raise ValueError('票券写入接口或玩家身份不一致')
         if canonical(payload) != self.request_bytes:
             raise ValueError('票券写入请求在确认后发生变化')
         if set(payload) != {'userId', 'userChargelog', 'userCharge', 'loginDateTime'}:
             raise ValueError('票券写入请求包含未授权字段')
-        if type(payload['loginDateTime']) is not int or payload['loginDateTime'] != self.login_date_time or payload['loginDateTime'] <= 0:
+        if type(self.login_date_time) is not int or type(payload['loginDateTime']) is not int or payload['loginDateTime'] != self.login_date_time or payload['loginDateTime'] <= 0:
             raise ValueError('票券写入缺少当前正常登录绑定')
         log = payload['userChargelog']; charge = payload['userCharge']
         if set(log) != {'chargeId', 'price', 'purchaseDate', 'playCount', 'playerRating', 'placeId', 'regionId', 'clientId'}:
             raise ValueError('票券流水字段范围不一致')
         if set(charge) != {'chargeId', 'stock', 'purchaseDate', 'validDate'}:
             raise ValueError('票券库存字段范围不一致')
-        ticket = ticket_info(self.ticket_id)
+        ticket = _issuable_ticket(self.ticket_id)
         if type(log['chargeId']) is not int or log['chargeId'] != ticket['id'] or type(charge['chargeId']) is not int or charge['chargeId'] != ticket['id']:
             raise ValueError('只允许办理已选择的票券')
         if type(log['price']) is not int or log['price'] != ticket['price']:
@@ -321,7 +331,8 @@ def held_ticket_summary(charges):
     for row in charges:
         if row.get('stock', 0) > 0:
             cid = row.get('chargeId'); info = TICKET_CATALOG.get(cid, {})
-            held.append(dict(chargeId=cid, name=info.get('name', '功能票 #' + str(cid)),
+            name = info.get('name') or LEGACY_TICKET_NAMES.get(cid) or ('功能票 #' + str(cid))
+            held.append(dict(chargeId=cid, name=name,
                              stock=row.get('stock'), validDate=row.get('validDate', '')))
     return held
 
@@ -331,7 +342,7 @@ def prepare_ticket(session, baseline, now_epoch, ticket_id=DEFAULT_TICKET_ID):
         raise ValueError('必须使用本工具刚刚正常登录的真实玩家会话')
     if type(session.login_id) is not int or session.login_id <= 0 or type(session.login_date_time) is not int or session.login_date_time <= 0:
         raise ValueError('缺少当前会话的 loginId 或 loginDateTime')
-    ticket = ticket_info(ticket_id)
+    ticket = _issuable_ticket(ticket_id)
     held = held_ticket_summary(baseline['charges'])
     if held:
         target_held = [row for row in baseline['charges'] if row.get('chargeId') == ticket['id'] and row.get('stock', 0) > 0]
@@ -371,10 +382,8 @@ def encrypted_write(path, value, exclusive=False):
         with path.open('xb') as file:
             file.write(data); file.flush(); __import__('os').fsync(file.fileno())
     else:
-        temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-        with temp.open('xb') as file:
-            file.write(data); file.flush(); __import__('os').fsync(file.fileno())
-        temp.replace(path)
+        from atomic_storage import atomic_bytes
+        atomic_bytes(path, data)
 
 
 def _fail_state(state, accepted, verification, state_before_write):
@@ -394,7 +403,7 @@ def _fail_state(state, accepted, verification, state_before_write):
 
 def apply_once(session, review, notify=lambda text: None, directory=None, bind=None,
                expected_user_id=None, ticket_id=DEFAULT_TICKET_ID):
-    info = ticket_info(ticket_id)
+    info = _issuable_ticket(ticket_id)
     if not callable(review):
         raise ValueError('需要本人最终确认；未发送票券写入')
     if not getattr(session, 'owns_session', False) or session.state != 'LOGGED_IN':
@@ -466,12 +475,18 @@ def apply_once(session, review, notify=lambda text: None, directory=None, bind=N
         state_before = 'RECEIPT_ACCEPTED_NOT_YET_VERIFIED' if accepted else 'SERVER_REJECTED'
     except Exception as error:
         accepted = False
-        sent = isinstance(error, ProtocolError) and error.request_sent
-        state_before = 'WRITE_OUTCOME_UNKNOWN' if sent else ('WRITE_NOT_SENT' if isinstance(error, (ValueError, ProtocolError)) else 'WRITE_OUTCOME_UNKNOWN')
+        last_event = next((e for e in reversed(getattr(session.rpc, 'events', []))
+                           if isinstance(e, dict) and e.get('api') == API), None)
+        sent = (last_event and last_event.get('request_sent') is True) or (
+            isinstance(error, ProtocolError) and error.request_sent)
+        state_before = 'WRITE_OUTCOME_UNKNOWN' if sent or not isinstance(error, (ValueError, ProtocolError)) else 'WRITE_NOT_SENT'
         write_error = error
         record.update(state=state_before, error_type=type(error).__name__, error=str(error)[:300])
     record['state'] = state_before
-    encrypted_write(path, record)
+    try:
+        encrypted_write(path, record)
+    except Exception as save_error:
+        record['record_save_error_type'] = type(save_error).__name__
     after = None; verification = None
     if state_before != 'WRITE_NOT_SENT':
         try:
@@ -486,16 +501,22 @@ def apply_once(session, review, notify=lambda text: None, directory=None, bind=N
             verification = None
     final_state = _fail_state(state_before, accepted, verification, state_before)
     record['state'] = final_state
-    encrypted_write(path, record)
+    try:
+        encrypted_write(path, record)
+    except Exception as save_error:
+        record['record_save_error_type'] = type(save_error).__name__
     success = final_state == 'VERIFIED'
     result = {**common, 'state': final_state, 'ticket_granted': success, 'already_owned': False,
               'blocked_by_existing_ticket': False,
-              'ticket_write_attempted': any(e.get('api') == API and e.get('request_sent') for e in getattr(session.rpc, 'events', [])),
+              'ticket_write_attempted': any(isinstance(e, dict) and e.get('api') == API and e.get('request_sent')
+                                            for e in getattr(session.rpc, 'events', [])),
               'expected_stock': TICKET_STOCK, 'after_stock': verification.get('total_target_stock') if verification else None,
               'purchase_date': plan.purchase_date, 'valid_date': plan.valid_date,
               'return_code': reply.get('returnCode') if isinstance(reply, dict) else None,
               'verification': verification, 'readback_verified': bool(verification and verification.get('verified')),
               'protected_record': str(path)}
+    if 'record_save_error_type' in record:
+        result['record_save_error_type'] = record['record_save_error_type']
     if isinstance(reply, dict):
         result['save_response'] = {k: reply.get(k) for k in ('returnCode', 'statusCode') if k in reply}
     if write_error is not None:
@@ -510,7 +531,9 @@ def run_ticket_grant(qr, consent, review, notify=lambda text: None, cancel=lambd
     from player_authorization import exchange, protect
     if consent is not True or not callable(review):
         raise ValueError('需要本人授权及最终确认；未发送请求')
-    info = ticket_info(ticket_id)
+    if expected_user_id is not None and (type(expected_user_id) is not int or expected_user_id <= 0):
+        raise ValueError('所选账号的玩家 ID 必须是正整数；未发送请求')
+    info = _issuable_ticket(ticket_id)
     if _is_game_running():
         raise ValueError('请先正常退出游戏；未消耗登录码')
     context = ensure_context(notify)
@@ -556,6 +579,12 @@ def run_ticket_grant(qr, consent, review, notify=lambda text: None, cancel=lambd
             report.update(state='ALREADY_HAS_TICKET_LOGOUT_UNCONFIRMED', logout_error_type=type(error).__name__, error=str(error)[:300])
         elif report.get('blocked_by_existing_ticket'):
             report.update(state='ACCOUNT_HAS_OTHER_TICKET_LOGOUT_UNCONFIRMED', logout_error_type=type(error).__name__, error=str(error)[:300])
+        elif report.get('state') in (
+            'SERVER_REJECTED', 'WRITE_OUTCOME_UNKNOWN', 'ACCEPTED_READBACK_NOT_VERIFIED',
+            'READBACK_MATCHES_RECEIPT_REJECTED', 'READBACK_MATCHES_UNCERTAIN_WRITE',
+            'CANCELLED_BEFORE_WRITE', 'WRITE_NOT_SENT',
+        ):
+            report['logout_error_type'] = type(error).__name__
         else:
             report.update(state='STOPPED_WITH_ERROR', error_type=type(error).__name__, error=str(error)[:300])
     finally:
@@ -563,8 +592,10 @@ def run_ticket_grant(qr, consent, review, notify=lambda text: None, cancel=lambd
         report['logout_required_but_unconfirmed'] = bool(session.owns_session or session.state in ('LOGIN_OUTCOME_UNKNOWN', 'LOGOUT_UNCONFIRMED'))
         report['session_final_state'] = session.state
         report['rpc_events'] = rpc.events
-        report['player_login_started'] = any(e.get('api') == 'UserLoginApi' and e.get('request_sent') for e in rpc.events)
-        report['ticket_write_attempted'] = any(e.get('api') == API and e.get('request_sent') for e in rpc.events)
+        report['player_login_started'] = any(isinstance(e, dict) and e.get('api') == 'UserLoginApi' and e.get('request_sent') for e in rpc.events)
+        report['ticket_write_attempted'] = any(isinstance(e, dict) and e.get('api') == API and e.get('request_sent') for e in rpc.events)
+        if report['ticket_write_attempted'] and report.get('state') == 'STOPPED_WITH_ERROR':
+            report['state'] = 'WRITE_OUTCOME_UNKNOWN'
         state = report.get('state')
         if not report['logout_confirmed']:
             if state == 'VERIFIED':
@@ -575,8 +606,15 @@ def run_ticket_grant(qr, consent, review, notify=lambda text: None, cancel=lambd
                 report['state'] = 'ACCOUNT_HAS_OTHER_TICKET_LOGOUT_UNCONFIRMED'
             elif state == 'CANCELLED_BEFORE_WRITE':
                 report['state'] = 'CANCELLED_LOGOUT_UNCONFIRMED'
-        target = Path(evidence_dir or EVIDENCE); target.mkdir(parents=True, exist_ok=True)
-        output = target / ('account-ticket-' + uuid.uuid4().hex + '.json')
-        output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-        report['public_evidence'] = str(output)
+        public_report = report.copy()
+        public_report.pop('protected_record', None)
+        try:
+            target = Path(evidence_dir or EVIDENCE)
+            target.mkdir(parents=True, exist_ok=True)
+            output = target / ('account-ticket-' + uuid.uuid4().hex + '.json')
+            output.write_text(json.dumps(public_report, ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError as error:
+            report['evidence_write_error_type'] = type(error).__name__
+        else:
+            report['public_evidence'] = str(output)
     return report

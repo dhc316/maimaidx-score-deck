@@ -10,7 +10,7 @@ def sync_code(value):
     if isinstance(value,str):
         key=re.sub(r'\s+','',value).upper();names={re.sub(r'\s+','',v).upper():k for k,v in SYNC_LABELS.items()};names.update({'NONE':0,'':0})
         if key in names:return names[key]
-        if key.isdigit() and int(key) in SYNC_LABELS:return int(key)
+        if key.isascii() and key.isdigit() and int(key) in SYNC_LABELS:return int(key)
     raise ValueError('同步徽章请选择无、SYNC、FS、FS+、FS DX或FS DX+')
 def _integer(value,title,default):
     if value is None or value=='':value=default

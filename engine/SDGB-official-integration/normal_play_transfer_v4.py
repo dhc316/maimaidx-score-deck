@@ -107,7 +107,14 @@ def verify(before,after,body):
         unrelated_music_unchanged=old.keys()==now.keys() and all(canonical(v)==canonical(now[k]) for k,v in old.items() if k!=target))
     expected=nodes['userData'][0];got=after['profile']['userData']
     original=before['profile']['userData']
-    checks['profile_counts_rating_and_data_verified']=all(k in got and (canonical(got[k])==canonical(expected[k]) or (k in legacy.META and canonical(got[k])==canonical(v))) for k,v in original.items()) and not (set(got)-set(expected)) and all(canonical(v)==canonical(expected[k]) for k,v in got.items() if k not in original) and type(after['profile'].get('banState')) is int and after['profile']['banState']==0
+    # The server may omit write-only metadata and report banState only on the outer profile.
+    required=original.keys() | (expected.keys() - legacy.META - {'banState'})
+    checks['profile_counts_rating_and_data_verified']=(
+        required <= got.keys() <= expected.keys()
+        and all(canonical(v)==canonical(expected[k]) or
+                (k in legacy.META and k in original and canonical(v)==canonical(original[k]))
+                for k,v in got.items())
+        and type(after['profile'].get('banState')) is int and after['profile']['banState']==0)
     checks['rating_verified']=normalize_rating(after['rating']['userRating'])==normalize_rating(nodes['userRatingList'][0])
     chars={r['characterId']:copy.deepcopy(r) for r in before['characters']['userCharacterList']}
     chars.update({r['characterId']:r for r in nodes['userCharacterList']})
@@ -165,11 +172,11 @@ def ready_context(notify=lambda text:None):
 
 def run_transfer(qr,consent,review,notify=lambda text:None):
     from player_authorization import exchange,protect
-    import psutil
+    from official_player_session import is_game_running
     if consent is not True or not callable(review):raise ValueError('需要本人授权及具体差分确认')
     require_ready();case=load_case();key=attempt_key(case,legacy.expected_identity())
     if any((DIRECTORY/(key+s)).exists() for s in ('.dpapi','.reserved')):raise ValueError('V4已有提交登记，不消耗新的二维码')
-    if any(p.name().lower()=='sinmai.exe' for p in psutil.process_iter()):raise ValueError('请先正常退出旧游戏；本次没有交换登录码')
+    if is_game_running():raise ValueError('请先正常退出旧游戏；本次没有交换登录码')
     context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(120)
     notify('正常验证本轮登录码；不启动游戏、不使用旧登录材料……')
     auth=exchange(qr,True,preflight_revision=MODE);secret_path=Path(auth['protected_record']);secret=json.loads(protect(secret_path.read_bytes(),decrypt=True))

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'app'))
 from archive_service import ArchiveService,MODELS,User,UserMusic,UserItem,LocalTicket,LocalOperation,PendingAction,db
+from local_archive_backend.local_actions import LocalActionError
 
 CATALOG=[dict(music_id=8,movie_id=8,title='合成测试曲',artist='Synthetic',levels=[dict(level=2,maxNotes=35)]),dict(music_id=10009,movie_id=9,title='Synthetic DX',levels=[dict(level=3,maxNotes=40)])]
 
@@ -37,7 +38,7 @@ class Archives(unittest.TestCase):
     def snapshot(self,name='snapshot.json',payload=None):
         path=self.root/name;path.write_text(json.dumps(payload or fixture(),ensure_ascii=False),encoding='utf8');return path
     def imported(self):return self.service.import_snapshot(self.snapshot())['id']
-    def grant(self,**kw):return self.service.perform(self.pid,'grant_ticket',dict(ticketId=6,quantity=3,validDays=7,**kw))
+    def grant(self,**kw):return self.service.perform(self.pid,'grant_ticket',dict(ticketId=5,quantity=3,validDays=7,**kw))
 
     def test_fresh_database_has_no_demo_player(self):
         other=ArchiveService(self.root/'empty.db',CATALOG);self.services.append(other);self.assertEqual(other.profiles(),[])
@@ -56,19 +57,72 @@ class Archives(unittest.TestCase):
         pid=self.service.import_snapshot(self.snapshot(payload=data))['id']
         with self.service.context():
             user=db.session.get(User,-pid);self.assertIsNone(user.accessCode);self.assertIsNone(user.lastClientId)
+    def test_ticket_catalog_and_removed_ids(self):
+        ids = [row['id'] for row in self.service.state(self.pid)['ticketTypes']]
+        self.assertEqual(ids, [2,3,5,10005,10105,10205,11001,30001,30002,30003])
+        for tid in (4, 6):
+            with self.assertRaisesRegex(LocalActionError, '不支持该票券'):
+                self.service.perform(self.pid, 'grant_ticket', dict(ticketId=tid))
+        for tid in ids:
+            self.service.perform(self.pid, 'grant_ticket', dict(ticketId=tid))
+        self.assertEqual(self.service.state(self.pid)['tickets']['activeStock'], 10)
+
+    def test_grant_mile_and_replay(self):
+        self.assertEqual(self.service.state(self.pid)['mileStock'], 0)
+        op = str(uuid.uuid4())
+        first = self.service.perform(self.pid, 'grant_mile', dict(amount=23), op)
+        self.assertEqual((first['amount'], first['beforeStock'], first['afterStock']), (23, 0, 23))
+        self.assertFalse(first['replayed'])
+        replay = self.service.perform(self.pid, 'grant_mile', dict(amount=23), op)
+        self.assertEqual(replay, dict(first, replayed=True))
+        self.assertEqual(self.service.state(self.pid)['mileStock'], 23)
+        self.assertEqual(self.service.overview(self.pid)['mileStock'], 23)
+        self.assertEqual(self.service.records(self.pid,'items')['items'][0]['catalog']['name'], '舞里程 (maiMILE)')
+
+    def test_mile_limit_and_invalid_stock(self):
+        data = fixture()
+        data['datasets']['items'][0].update(itemKind=13, itemId=1, stock=55, isValid=False)
+        pid = self.service.import_snapshot(self.snapshot(payload=data))['id']
+        self.assertEqual(self.service.state(pid)['mileStock'], 0)
+        self.service.perform(pid, 'grant_mile', dict(amount=99999))
+        with self.assertRaisesRegex(LocalActionError, '舞里程有效库存不能超过 99999'):
+            self.service.perform(pid, 'grant_mile', dict(amount=1))
+        self.assertEqual(self.service.state(pid)['mileStock'], 99999)
+        self.assertEqual(self.service.state(pid)['historyTotal'], 1)
+
+    def test_refresh_and_snapshot_preserve_mile_once(self):
+        pid = self.imported()
+        for amount in (12, 30):
+            self.service.perform(pid, 'grant_mile', dict(amount=amount))
+        data = fixture()
+        data['datasets']['items'][0].update(itemKind=13, itemId=1, stock=100)
+        self.snapshot(payload=data)
+        for _ in range(2):
+            self.service.refresh(pid)
+            self.assertEqual(self.service.state(pid)['mileStock'], 142)
+        out = self.root/'mile.json'
+        self.service.export_snapshot(pid, out)
+        restored = self.service.import_snapshot(out)['id']
+        self.service.refresh(restored)
+        self.assertEqual(self.service.state(restored)['mileStock'], 142)
+        data['datasets']['items'][0]['stock'] = 99990
+        self.snapshot(payload=data)
+        self.service.refresh(pid)
+        self.assertEqual(self.service.state(pid)['mileStock'], 99999)
+
     def test_ticket_batch_and_inventory(self):
         self.grant();state=self.service.state(self.pid);self.assertEqual(state['tickets']['activeStock'],3);self.assertEqual(len(state['tickets']['userChargeList']),1);self.assertEqual(state['historyTotal'],1)
     def test_same_operation_id_is_idempotent(self):
-        operation=str(uuid.uuid4());payload=dict(ticketId=6,quantity=2,validDays=30)
+        operation=str(uuid.uuid4());payload=dict(ticketId=5,quantity=2,validDays=30)
         a=self.service.perform(self.pid,'grant_ticket',payload,operation);b=self.service.perform(self.pid,'grant_ticket',payload,operation)
         self.assertFalse(a['replayed']);self.assertTrue(b['replayed']);self.assertEqual(self.service.state(self.pid)['tickets']['activeStock'],2)
     def test_new_operation_same_parameters_is_allowed(self):
         self.grant();self.grant();self.assertEqual(self.service.state(self.pid)['tickets']['activeStock'],6)
     def test_same_uuid_different_parameters_rejected(self):
-        operation=str(uuid.uuid4());self.service.perform(self.pid,'grant_ticket',dict(ticketId=6,quantity=2,validDays=30),operation)
-        with self.assertRaises(ValueError):self.service.perform(self.pid,'grant_ticket',dict(ticketId=6,quantity=3,validDays=30),operation)
+        operation=str(uuid.uuid4());self.service.perform(self.pid,'grant_ticket',dict(ticketId=5,quantity=2,validDays=30),operation)
+        with self.assertRaises(ValueError):self.service.perform(self.pid,'grant_ticket',dict(ticketId=5,quantity=3,validDays=30),operation)
     def test_same_uuid_cannot_switch_account(self):
-        operation=str(uuid.uuid4());payload=dict(ticketId=6,quantity=2,validDays=30);self.service.perform(self.pid,'grant_ticket',payload,operation);p2=self.service.create_profile('第二档案')
+        operation=str(uuid.uuid4());payload=dict(ticketId=5,quantity=2,validDays=30);self.service.perform(self.pid,'grant_ticket',payload,operation);p2=self.service.create_profile('第二档案')
         with self.assertRaises(ValueError):self.service.perform(p2['id'],'grant_ticket',payload,operation)
     def test_account_inventory_isolation(self):
         self.grant();p2=self.service.create_profile('另一个');self.assertEqual(self.service.state(p2['id'])['tickets']['activeStock'],0)
@@ -77,7 +131,7 @@ class Archives(unittest.TestCase):
         with patch('local_archive_backend.local_actions.time.time',return_value=100000+8*86400):
             state=self.service.state(self.pid);self.assertEqual(state['tickets']['activeStock'],0);self.assertEqual(state['tickets']['expiredStock'],3)
     def test_ticket_constraints(self):
-        for payload in [dict(ticketId=999,quantity=1,validDays=1),dict(ticketId=6,quantity=0,validDays=1),dict(ticketId=6,quantity=100,validDays=1),dict(ticketId=6,quantity=1,validDays=366),dict(ticketId=6,quantity=True,validDays=1)]:
+        for payload in [dict(ticketId=999,quantity=1,validDays=1),dict(ticketId=5,quantity=0,validDays=1),dict(ticketId=5,quantity=100,validDays=1),dict(ticketId=5,quantity=1,validDays=366),dict(ticketId=5,quantity=True,validDays=1)]:
             with self.assertRaises(ValueError):
                 try:self.service.perform(self.pid,'grant_ticket',payload)
                 except Exception as e:raise ValueError(str(e)) from e
@@ -102,7 +156,7 @@ class Archives(unittest.TestCase):
     def test_restart_preserves_local_actions(self):
         self.grant();self.service.close();self.service=ArchiveService(self.root/'archive.db',CATALOG);self.assertEqual(self.service.state(self.pid)['tickets']['activeStock'],3)
     def test_concurrent_same_uuid_not_double_granted(self):
-        op=str(uuid.uuid4());payload=dict(ticketId=6,quantity=2,validDays=10)
+        op=str(uuid.uuid4());payload=dict(ticketId=5,quantity=2,validDays=10)
         with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(lambda _:self.service.perform(self.pid,'grant_ticket',payload,op),range(2)))
         self.assertEqual(sum(not r['replayed'] for r in results),1);self.assertEqual(self.service.state(self.pid)['tickets']['activeStock'],2)
     def test_snapshot_import_all_eight_datasets(self):
@@ -132,7 +186,7 @@ class Archives(unittest.TestCase):
         with self.assertRaises(ValueError):self.service.import_snapshot(self.snapshot(payload=payload))
         self.assertEqual(len(self.service.profiles()),1)
     def test_refresh_preserves_own_tickets_unlocks_and_history(self):
-        path=self.snapshot();pid=self.service.import_snapshot(path)['id'];self.service.perform(pid,'grant_ticket',dict(ticketId=6,quantity=2,validDays=30));self.service.perform(pid,'unlock_song',dict(musicId=8,kinds=['master']))
+        path=self.snapshot();pid=self.service.import_snapshot(path)['id'];self.service.perform(pid,'grant_ticket',dict(ticketId=5,quantity=2,validDays=30));self.service.perform(pid,'unlock_song',dict(musicId=8,kinds=['master']))
         payload=fixture();payload['datasets']['music'][0]['achievement']=1006000;path.write_text(json.dumps(payload),encoding='utf8');self.service.refresh(pid)
         self.assertEqual(self.service.state(pid)['tickets']['activeStock'],2);self.assertEqual(self.service.state(pid)['historyTotal'],2);self.assertEqual(len(self.service.state(pid)['unlocks']),1);self.assertEqual(self.service.records(pid,'music')['items'][0]['achievement'],1006000)
     def test_export_import_roundtrip_keeps_batches_and_local_history(self):
@@ -147,7 +201,7 @@ class Archives(unittest.TestCase):
         with patch.object(socket.socket,'bind',side_effect=AssertionError('no HTTP listener')),patch.object(socket.socket,'connect',side_effect=AssertionError('no network')):
             self.grant();self.service.state(self.pid);self.service.overview(self.pid)
     def test_legacy_import_readonly_and_does_not_import_sessions(self):
-        source=ArchiveService(self.root/'legacy.db',CATALOG);p=source.create_profile('旧工具用户');source.perform(p['id'],'grant_ticket',dict(ticketId=6,quantity=3,validDays=30));source.perform(p['id'],'unlock_song',dict(musicId=8,kinds=['master']))
+        source=ArchiveService(self.root/'legacy.db',CATALOG);p=source.create_profile('旧工具用户');source.perform(p['id'],'grant_ticket',dict(ticketId=5,quantity=3,validDays=30));source.perform(p['id'],'unlock_song',dict(musicId=8,kinds=['master']))
         with source.context():db.session.execute(db.text("INSERT INTO webSession(id,userId,upstreamToken,expiresAt) VALUES('synthetic',-1,'DO-NOT-COPY-SESSION',9999999999)"));db.session.commit()
         source.close();path=self.root/'legacy.db';before=hashlib.sha256(path.read_bytes()).hexdigest();preview=self.service.preview_legacy(path);self.assertEqual(len(preview['players']),1)
         imported=self.service.import_legacy(path)[0];self.assertEqual(self.service.state(imported['id'])['tickets']['activeStock'],3)

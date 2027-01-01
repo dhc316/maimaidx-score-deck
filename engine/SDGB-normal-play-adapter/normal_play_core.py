@@ -1,5 +1,6 @@
 """One user-authorized simulated play. Pure assembly; never logs in or sends HTTP."""
 import copy,json,os
+from decimal import Decimal, InvalidOperation
 from result_badges import combo_status,best_sync,sync_details,validate_sync_combo
 from datetime import datetime,timezone
 from pathlib import Path
@@ -17,6 +18,20 @@ MUSIC=DEFAULT_MUSIC;LEVEL=DEFAULT_LEVEL;ACHIEVEMENT=DEFAULT_ACHIEVEMENT;DX=DEFAU
 def score_rank_for(achievement):
     return max(i for i,threshold in enumerate(RANK_THRESHOLDS) if achievement>=threshold)
 
+def achievement_decimal(value):
+    try:
+        amount=Decimal(str(value).strip())
+        if amount.is_finite() and 0<=amount<=101 and amount==amount.quantize(Decimal('0.0001')):
+            return amount
+    except InvalidOperation:
+        pass
+    raise ValueError('达成率精度或范围无效')
+
+def case_integer(value):
+    if type(value) is int:return value
+    if isinstance(value,str) and value.strip().isdecimal():return int(value)
+    raise ValueError('应为整数')
+
 def spec(case):
     """Chart + result specification for one simulated play, built from the case.
 
@@ -30,22 +45,24 @@ def spec(case):
         picked={}
         for note in DEFAULT_PHOTO:
             counts=raw.get(note)
-            if isinstance(counts,dict):picked[note]=[int(counts.get(k,0)) for k in JUDGE_KEYS]
+            if not isinstance(counts,dict):raise ValueError('判定行缺失或无效')
+            picked[note]=[case_integer(counts.get(k,0)) for k in JUDGE_KEYS]
+            if min(picked[note])<0:raise ValueError('判定数不能为负')
         if len(picked)==len(DEFAULT_PHOTO):photo=picked
     try:
-        music=int(case.get('packet_music_id',DEFAULT_MUSIC))
-        level=int(case.get('difficulty_index',DEFAULT_LEVEL))
-        achievement=int(round(float(case['achievement'])*10000))
-        dx=int(case.get('dx_score',DEFAULT_DX))
+        music=case_integer(case.get('packet_music_id',DEFAULT_MUSIC))
+        level=case_integer(case.get('difficulty_index',DEFAULT_LEVEL))
+        achievement=int(achievement_decimal(case.get('achievement'))*10000)
+        dx=case_integer(case.get('dx_score',DEFAULT_DX))
         raw_rank=case.get('score_rank')
-        rank=score_rank_for(achievement) if raw_rank is None or raw_rank=='' else int(raw_rank)
+        rank=score_rank_for(achievement) if raw_rank is None or raw_rank=='' else case_integer(raw_rank)
     except (TypeError,ValueError) as error:raise ValueError('曲目/难度/成绩字段不合法：'+str(error))
     if not 0<=music<=10**9:raise ValueError('musicId 超范围')
     if not 0<=level<=9:raise ValueError('难度索引超范围')
     if not 0<=achievement<=1010000:raise ValueError('达成率超范围')
     if dx<0:raise ValueError('DX分不能为负')
     if not 0<=rank<=13:raise ValueError('评级超范围')
-    notes=int(case.get('max_combo_total',0)) or sum(sum(v) for v in photo.values())
+    notes=case_integer(case.get('max_combo_total',0)) or sum(sum(v) for v in photo.values())
     if notes<=0:raise ValueError('谱面物量未知')
     result=dict(music=music,level=level,achievement=achievement,dx=dx,photo=photo,score_rank=rank,sync=sync_details(case),notes=notes,target=(music,level))
     validate_sync_combo(combo_status(result),result['sync']['sync_status']);return result
@@ -72,11 +89,27 @@ def single_rate(row,ctx):
     offset=next(r['offset'] for r in reversed(ctx['table']) if achievement>=r['achievement'])
     return meta['scoreRate']*achievement*offset//100000000
 
+def _b15_cutoff(profile, before):
+    rom=profile.get('lastRomVersion')
+    if not isinstance(rom,str):return 25500
+    try:
+        minor=packed_version(rom)//1000%1000
+    except ValueError:
+        return 25500
+    return 20000+minor*100
+
 def rating_update(source,profile,ctx,music=None,level=None,achievement=None):
     music=DEFAULT_MUSIC if music is None else music
     level=DEFAULT_LEVEL if level is None else level
     achievement=DEFAULT_ACHIEVEMENT if achievement is None else achievement
     before=copy.deepcopy(source);after=copy.deepcopy(source)
+    seen=set()
+    for row in before['ratingList']+before['newRatingList']:
+        if not isinstance(row,dict) or any(type(row.get(k)) is not int for k in ('musicId','level','achievement')):
+            raise ValueError('Rating谱面字段无效')
+        identity=(row['musicId'],row['level'])
+        if identity in seen:raise ValueError('Rating谱面重复')
+        seen.add(identity)
     def total(rows):return sum(single_rate(r,ctx) for r in rows)
     old=total(before['ratingList']);new=total(before['newRatingList'])
     if (old,new,old+new)!=(profile['playerOldRating'],profile['playerNewRating'],profile['musicRating']):raise ValueError('当前官服Rating无法由本机资源复现，停止而非硬加差值')
@@ -84,7 +117,8 @@ def rating_update(source,profile,ctx,music=None,level=None,achievement=None):
     meta=ctx['catalog'].get((music,level))
     if meta is None:raise ValueError('本机资源没有该谱面，不能计算Rating')
     version=meta['romVersion']
-    key='ratingList' if version<25500 else 'newRatingList';limit=35 if version<25500 else 15
+    cutoff=_b15_cutoff(profile,before)
+    key='ratingList' if version<cutoff else 'newRatingList';limit=35 if version<cutoff else 15
     rows=after[key];existing=next((r for r in rows if (r['musicId'],r['level'])==(music,level)),None)
     proposed=copy.deepcopy(existing) if existing else {'musicId':music,'level':level,'romVersion':version,'achievement':0}
     proposed.update(achievement=achievement,romVersion=version)
@@ -122,7 +156,11 @@ def build_normal(base, snapshot, case, machine, ctx, uid, login_id, login_time, 
     if ctx['isFreePlay'] or ctx['isEventMode']:raise ValueError('本候选只适配已采集的普通非FreePlay模式')
     profile=snapshot['profile']['userData'];old=next((x for x in snapshot['rows'] if (x['musicId'],x['level'])==(music,level)),None)
     if old is None:old=dict(achievement=0,deluxscoreMax=0,playCount=0,comboStatus=0)
-    if profile['lastDataVersion']!=ctx['nativeData']:raise ValueError('资料DATA版本与用于计算的资源不一致')
+    try:
+        valid_data=isinstance(profile.get('lastDataVersion'),str) and packed_version(profile['lastDataVersion'])>=1000000
+    except ValueError:
+        valid_data=False
+    if not valid_data:raise ValueError('资料DATA版本格式无效')
     new_rating,totals=rating_update(snapshot['rating']['userRating'],profile,ctx,music,level,achievement)
     body=copy.deepcopy(base);nodes=body['upsertUserAll'];song=nodes['userMusicDetailList'][0]
     song['playCount']=old['playCount']+1
@@ -162,7 +200,7 @@ def build_normal(base, snapshot, case, machine, ctx, uid, login_id, login_time, 
         for name,count in zip(JUDGES,counts):log[note+name]=count
         log['is'+note.capitalize()]=sum(counts)>0
     disp=snapshot['option']['userOption']['dispJudge']
-    if disp not in ctx['critical']:raise ValueError('未知判定显示选项')
+    if type(disp) is not int or disp not in ctx['critical']:raise ValueError('未知判定显示选项')
     day,full=dates(play_time)
     log.update(userId=uid,orderId=0,playlogId=login_id,version=packed_version(profile['lastRomVersion']),placeId=machine.place_id,placeName=machine.place_name,
       loginDate=login_time-machine.timezone_offset,playDate=day,userPlayDate=full,type=ctx['catalog'][(music,level)]['notesType'],musicId=music,level=level,trackNo=1,playerNum=sync['player_num'],maxSync=sync['max_sync'],totalSync=sync['total_sync'],

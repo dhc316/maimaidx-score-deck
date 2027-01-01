@@ -30,21 +30,20 @@ def canonical(value):
 
 
 def offline_plan(case):
+    from normal_play_core import case_integer, achievement_decimal
     if case.get('best_score_only_approved') is not True:
         raise ValueError('尚未确定只补单曲最佳成绩的范围')
     try:
-        music = int(case['packet_music_id']); level = int(case['difficulty_index'])
+        music = case_integer(case['packet_music_id']); level = case_integer(case['difficulty_index'])
     except (KeyError, TypeError, ValueError):
         raise ValueError('缺少有效的 packet_music_id / difficulty_index')
-    if not case.get('packet_music_id_mapping_verified'):
+    if case.get('packet_music_id_mapping_verified') is not True:
         raise ValueError('曲目ID映射尚未核对，禁止写入')
     if not 0 <= music <= 10**9 or not 0 <= level <= 9:
         raise ValueError('曲目ID或难度索引超范围')
     if not isinstance(case.get('chart_type'), str) or not isinstance(case.get('difficulty'), str):
         raise ValueError('谱面类型或难度名称缺失')
-    amount = Decimal(case['achievement']) * 10000
-    if amount != amount.to_integral_value() or not 0 <= amount <= 1010000:
-        raise ValueError('达成率精度或范围无效')
+    amount = achievement_decimal(case.get('achievement')) * 10000
     if type(case.get('dx_score')) is not int or not 0 <= case['dx_score'] <= 99999:
         raise ValueError('DX 分数无效')
     identity = {k: case[k] for k in ('music_id', 'packet_music_id', 'difficulty_index',
@@ -155,14 +154,14 @@ def verify_readback(before_rows, after_rows, before_profile, after_profile, expe
     unexpected = []
     if set(old) != set(new): unexpected.append('成绩主键集合发生额外变化')
     for item in set(old) & set(new):
-        if item != key and old[item] != new[item]: unexpected.append('非目标谱面发生变化')
-    if before_profile != after_profile: unexpected.append('用户资料出现非预期变化；保留快照，不自动覆盖恢复')
+        if item != key and canonical(old[item]) != canonical(new[item]): unexpected.append('非目标谱面发生变化')
+    if canonical(before_profile) != canonical(after_profile): unexpected.append('用户资料出现非预期变化；保留快照，不自动覆盖恢复')
     got = new.get(key)
-    target_exact = isinstance(got, dict) and all(got.get(k) == v for k, v in expected.items())
-    if got is not None:
+    target_exact = key in old and isinstance(got, dict) and all(k in got and canonical(got[k]) == canonical(v) for k, v in expected.items())
+    if got is not None and key in old:
         extras_old = {k:v for k,v in old[key].items() if k not in MUSIC_FIELDS}
         extras_new = {k:v for k,v in got.items() if k not in MUSIC_FIELDS}
-        if extras_old != extras_new: unexpected.append('目标记录的额外字段发生变化')
+        if canonical(extras_old) != canonical(extras_new): unexpected.append('目标记录的额外字段发生变化')
     return dict(target_exact=target_exact, unexpected_changes=sorted(set(unexpected)),
                 score_verified=target_exact and not unexpected)
 
@@ -177,12 +176,8 @@ def encrypted_write(path, value, exclusive=False):
             file.flush()
             __import__('os').fsync(file.fileno())
     else:
-        temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-        with temp.open('xb') as file:
-            file.write(data)
-            file.flush()
-            __import__('os').fsync(file.fileno())
-        temp.replace(path)
+        from atomic_storage import atomic_bytes
+        atomic_bytes(path, data)
 
 
 def read_profile(session):

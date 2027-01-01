@@ -15,11 +15,16 @@ from timing_plans import custom_plan,validate_plan
 
 
 class FourTracks(unittest.TestCase):
+    def test_two_mode_and_slot_names(self):
+        self.assertEqual(track_count('two'),2)
+        self.assertEqual(mode_from_label('两首'),'two')
+        self.assertEqual(mode_label('two'),'两首')
+        self.assertEqual(slot_labels('two'),['第1首','第2首'])
     def test_four_mode_and_slot_names(self):
         self.assertEqual(track_count('four'),4);self.assertEqual(mode_from_label('四首'),'four')
         self.assertEqual(mode_label('four'),'四首');self.assertEqual(slot_labels('four'),['第1首','第2首','第3首','第4首'])
     def test_custom_intervals_preserve_every_total(self):
-        for count in (1,3,4):
+        for count in (1,2,3,4):
             for seconds in range(1,601):
                 plan=custom_plan(seconds,count)
                 self.assertEqual(sum(validate_plan(plan,count)),seconds);self.assertEqual(len(plan['track_intervals']),count)
@@ -31,7 +36,7 @@ class FourTracks(unittest.TestCase):
         plan=custom_plan(137,4);plan['track_intervals'][3]+=1
         with self.assertRaises(ValueError):validate_plan(plan,4)
     def test_unsupported_sizes_are_not_silently_truncated(self):
-        for count in (0,2,5):
+        for count in (0,5):
             with self.assertRaises(ValueError):custom_plan(150,count)
             with self.assertRaises(ValueError):round_core.validate_cases([{}]*count,150)
     def test_draft_mode_track_count_must_agree(self):

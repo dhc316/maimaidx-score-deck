@@ -1,5 +1,5 @@
 """ScoreDesk configurable 1/3-track workflow; normal auth, explicit review, one write."""
-import copy,json,secrets,subprocess,time,uuid
+import copy,json,secrets,subprocess,threading,time,uuid
 from pathlib import Path
 from dataclasses import replace
 import normal_play_three_transfer as legacy
@@ -13,6 +13,7 @@ import round_core as core
 
 MODE=core.MODE;API=legacy.API;DIRECTORY=ROOT/'private/scoredesk-round-v2'
 CURRENT_JOB=None
+_JOB_LOCK=threading.Lock()
 
 def context_data(cases):
     import native_context
@@ -64,13 +65,18 @@ def attempt_key(job,uid):
 def previous_record(job,uid,directory=None):
     """History is advisory, not a permanent lock. Final review authorizes a retry."""
     from player_authorization import protect
-    key=attempt_key(job,uid);folder=Path(directory or DIRECTORY);stems=set()
+    key=attempt_key(job,uid);folder=Path(directory or DIRECTORY);stems={}
     for p in folder.glob(key+'*'):
-        if p.suffix in ('.dpapi','.reserved') and (p.stem==key or p.stem.startswith(key+'-')):stems.add(p.stem)
+        if p.suffix not in ('.dpapi','.reserved') or not (p.stem==key or p.stem.startswith(key+'-')):continue
+        try:mtime=p.stat().st_mtime
+        except OSError:continue
+        stems[p.stem]=max(mtime,stems.get(p.stem,mtime))
     recent=[]
-    for stem in sorted(stems,key=lambda s:max((folder/(s+ext)).stat().st_mtime for ext in ('.dpapi','.reserved') if (folder/(s+ext)).exists()))[-5:]:
+    for stem in sorted(stems,key=stems.get)[-5:]:
         path=folder/(stem+'.dpapi');item=dict(record=stem,state='RESERVED_OR_UNKNOWN',score_upload_succeeded=None)
-        if path.is_file():
+        try:has_record=path.is_file()
+        except OSError:continue
+        if has_record:
             try:
                 record=json.loads(protect(path.read_bytes(),decrypt=True));verification=record.get('verification') or {}
                 item.update(state=record.get('state','UNKNOWN'),score_upload_succeeded=verification.get('score_upload_succeeded'),track_seconds=record.get('summary',{}).get('track_seconds'))
@@ -120,9 +126,19 @@ def apply_once(session,job,review,notify,cancel,bind,directory=None):
     try:
         notify('仅发送一次结算请求……');reply=session.rpc.call(API,body,uid,session.budget,score_update=plan);record['receipt']=reply
         record['state']='RECEIPT_ACCEPTED' if type(reply.get('returnCode')) is int and reply['returnCode']==1 else 'SERVER_REJECTED'
-    except Exception as e:record.update(state='WRITE_NOT_SENT' if isinstance(e,ValueError) or (isinstance(e,ProtocolError) and not e.request_sent) else 'WRITE_OUTCOME_UNKNOWN',error_type=type(e).__name__)
-    accepted=reply is not None and type(reply.get('returnCode')) is int and reply['returnCode']==1
-    encrypted_write(path,record)
+    except Exception as e:
+        last_event=next((event for event in reversed(getattr(session.rpc,'events',[])) if isinstance(event,dict) and event.get('api')=='UpsertUserAllApi'),None)
+        if last_event and last_event.get('request_sent') is True:
+            state='WRITE_OUTCOME_UNKNOWN'
+        else:
+            state='WRITE_NOT_SENT' if isinstance(e,ValueError) or (isinstance(e,ProtocolError) and not e.request_sent) else 'WRITE_OUTCOME_UNKNOWN'
+        record.update(state=state,error_type=type(e).__name__)
+    accepted=record['state']=='RECEIPT_ACCEPTED'
+    def save_record():
+        try:encrypted_write(path,record)
+        except Exception as save_error:
+            record['record_save_error_type']=type(save_error).__name__
+    save_record()
     if accepted:
         try:notify('保存回执1，正常Logout(1)……');record['normal_logout']=session.finish_normal_play(reply)
         except Exception as e:record.update(state='NORMAL_LOGOUT_UNCONFIRMED',normal_logout_error_type=type(e).__name__)
@@ -132,8 +148,10 @@ def apply_once(session,job,review,notify,cancel,bind,directory=None):
             record.update(after=partial['snapshot'],readback_errors=partial['errors'],verification=verification)
             if accepted and session.normal_logout_confirmed:record['state']=verification['state']
         except Exception as e:record['readback_error_type']=type(e).__name__
-    encrypted_write(path,record)
-    return dict(state=record['state'],score_upload_succeeded=bool(verification and verification['score_upload_succeeded']),full_readback_verified=bool(verification and verification['full_readback_verified']),score_upload_attempted=True,return_code=reply.get('returnCode') if reply else None,save_response=safe_response(reply),normal_logout_response=safe_response(record.get('normal_logout',{}).get('receipt')),verification=verification,protected_record=str(path),experiment=False,track_count=count,previous_attempt_count=previous['count'],manual_retry=bool(previous['count'] or previous['historical_confirmed_success']))
+    save_record()
+    result=dict(state=record['state'],score_upload_succeeded=bool(verification and verification['score_upload_succeeded']),full_readback_verified=bool(verification and verification['full_readback_verified']),score_upload_attempted=True,return_code=reply.get('returnCode') if reply else None,save_response=safe_response(reply),normal_logout_response=safe_response(record.get('normal_logout',{}).get('receipt')),verification=verification,protected_record=str(path),experiment=False,track_count=count,previous_attempt_count=previous['count'],manual_retry=bool(previous['count'] or previous['historical_confirmed_success']))
+    if 'record_save_error_type' in record:result['record_save_error_type']=record['record_save_error_type']
+    return result
 
 def _is_game_running():
     import psutil
@@ -149,10 +167,13 @@ def run_transfer(job,qr,consent,review,notify=lambda text:None,cancel=lambda:Fal
     global CURRENT_JOB
     from player_authorization import exchange,protect
     if consent is not True or not callable(review):raise ValueError('需要本人授权及最终差分确认')
-    CURRENT_JOB=copy.deepcopy(job)
+    if not _JOB_LOCK.acquire(blocking=False):
+        raise ValueError('已有一轮任务正在执行')
     try:
-        require_ready(job)
-        expected=job.get('expected_user_id')
+        frozen_job=copy.deepcopy(job)
+        CURRENT_JOB=frozen_job
+        require_ready(frozen_job)
+        expected=frozen_job.get('expected_user_id')
         if _is_game_running():raise ValueError('请先正常退出游戏；未消耗登录码')
         context=ready_context(notify);budget=QrBudget.from_qr(qr);budget.require(90)
         if cancel():raise ValueError('已取消，未交换登录码')
@@ -160,21 +181,27 @@ def run_transfer(job,qr,consent,review,notify=lambda text:None,cancel=lambda:Fal
         auth=exchange(qr,True,preflight_revision=MODE);path=Path(auth['protected_record']);secret=json.loads(protect(path.read_bytes(),decrypt=True))
         with path.with_suffix('.used').open('x',encoding='utf8') as f:f.write('Consumed once by ScoreDesk configurable round.\n')
         if secret.get('selected_profile')!='cabinet-2' or (expected and secret.get('user_id')!=expected):raise ValueError('扫码身份与所选账号绑定不一致；未登录或上传')
-        session=legacy.NormalFinishSession(OfficialRpc(context),context,budget,secret['user_id'],secret['token']);report=dict(mode=MODE,experiment=False,track_count=len(job['cases']),user_mask='…'+str(secret['user_id'])[-4:],score_upload_succeeded=False,score_upload_attempted=False)
+        session=legacy.NormalFinishSession(OfficialRpc(context),context,budget,secret['user_id'],secret['token']);report=dict(mode=MODE,experiment=False,track_count=len(frozen_job['cases']),user_mask='…'+str(secret['user_id'])[-4:],score_upload_succeeded=False,score_upload_attempted=False)
         try:
             with session:
                 session.start(True)
                 # The code's original ten-minute authentication window is unchanged.
                 # Only after UserLogin=1: a finite operation deadline for the active game.
-                duration=sum(core.intervals_for(job['cases'],job['track_seconds'],job.get('timing')))
+                duration=sum(core.intervals_for(frozen_job['cases'],frozen_job['track_seconds'],frozen_job.get('timing')))
                 session.budget=OperationBudget(time.time()+max(900,duration+360))
                 report['qr_expiry_unchanged']=budget.expires_utc
-                report.update(apply_once(session,job,review,notify,cancel,bind))
+                report.update(apply_once(session,frozen_job,review,notify,cancel,bind))
         except Exception as e:report.update(state='STOPPED_WITH_ERROR',error_type=type(e).__name__,error=str(e))
         finally:
             report.update(logout_confirmed=session.state=='CLOSED',normal_logout_confirmed=session.normal_logout_confirmed,session_state=session.state,rpc_events=session.rpc.events)
             report['score_upload_attempted']=any(e['api']==API and e['request_sent'] for e in session.rpc.events)
-            out=ROOT/'evidence'/('scoredesk-round-'+uuid.uuid4().hex+'.json');out.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');report['public_evidence']=str(out)
+            out=ROOT/'evidence'/('scoredesk-round-'+uuid.uuid4().hex+'.json')
+            public_report=report.copy()
+            public_report.pop('protected_record',None)
+            try:out.write_text(json.dumps(public_report,ensure_ascii=False,indent=2),encoding='utf8')
+            except OSError as error:report['evidence_write_error_type']=type(error).__name__
+            else:report['public_evidence']=str(out)
         return report
     finally:
         CURRENT_JOB=None
+        _JOB_LOCK.release()
