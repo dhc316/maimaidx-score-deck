@@ -1,6 +1,6 @@
 {
   "product": "maimai-cn-dhcToolkit",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "edition": "public-source",
   "program_folder": "maimai-cn-dhcToolkit-runtime"
 }

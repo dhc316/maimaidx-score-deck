@@ -350,6 +350,9 @@ class PlayerSession:
                        dateTime=self.context.auth_time_utc, loginDateTime=self.login_date_time,
                        isContinue=False, genericFlag=0, token=self.token)
         self.budget.require(5)
+        # Encoding or TLS setup can fail before this call appends an event.
+        events = getattr(self.rpc, 'events', ())
+        event_start = len(events) if isinstance(events, (list, tuple)) else 0
         self.login_attempted = True
         self.state = 'LOGIN_OUTCOME_UNKNOWN'
         try:
@@ -360,6 +363,15 @@ class PlayerSession:
             raise
         except ProtocolError as error:
             if not error.request_sent:
+                self.state = 'LOGIN_NOT_SENT'
+                self.login_attempted = False
+            raise
+        except Exception as error:
+            events = getattr(self.rpc, 'events', ())
+            recent = events[event_start:] if isinstance(events, (list, tuple)) else ()
+            login_event = next((event for event in reversed(recent)
+                                if event.get('api') == 'UserLoginApi'), {})
+            if getattr(error, 'request_sent', False) is not True and login_event.get('request_sent') is not True:
                 self.state = 'LOGIN_NOT_SENT'
                 self.login_attempted = False
             raise
@@ -402,6 +414,8 @@ class PlayerSession:
             if music is None and type(page.get('length')) is int and page['length'] == 0:
                 music = []
             if not isinstance(music, list): raise ProtocolError('成绩列表类型无效')
+            if 'length' in page and (type(page['length']) is not int or page['length'] != len(music)):
+                raise ProtocolError('成绩分页声明数量与实际列表不一致')
             for item in music:
                 if not isinstance(item, dict) or not isinstance(item.get('userMusicDetailList'), list):
                     raise ProtocolError('成绩行类型无效')

@@ -637,6 +637,9 @@ class AccountToolPage(ctk.CTkFrame):
     def begin(self):
         if self.controller.busy or self._qr_open or self._review_open:
             return
+        if getattr(self.owner, 'demo', False) and '--factory-test' not in __import__('sys').argv:
+            self.owner.toast('演示模式禁止联网和办理。')
+            return
         try:
             ticket_id = self.current_ticket_id
             info = ticket_info(ticket_id)
@@ -649,6 +652,9 @@ class AccountToolPage(ctk.CTkFrame):
 
     def begin_mile_grant(self):
         if self.controller.busy or self._qr_open or self._review_open:
+            return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网和发放。')
             return
         try:
             raw = self.mile_amount.get().strip()
@@ -665,6 +671,9 @@ class AccountToolPage(ctk.CTkFrame):
     def begin_mile_query(self):
         if self.controller.busy or self._qr_open or self._review_open:
             return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网查询。')
+            return
         try:
             raw = self.mile_amount.get().strip()
             if not (raw.isascii() and raw.isdigit()):
@@ -679,6 +688,9 @@ class AccountToolPage(ctk.CTkFrame):
 
     def begin_item_query(self):
         if self.controller.busy or self._qr_open or self._review_open:
+            return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网查询。')
             return
         try:
             item_kind = self.item_kind_map[self.item_kind_menu.get()]
@@ -701,6 +713,9 @@ class AccountToolPage(ctk.CTkFrame):
     def begin_song_unlock(self):
         if self.controller.busy or self._qr_open or self._review_open:
             return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网和解锁。')
+            return
         try:
             raw = self.unlock_music_id.get().strip()
             if not (raw.isascii() and raw.isdigit()):
@@ -719,6 +734,9 @@ class AccountToolPage(ctk.CTkFrame):
     def begin_song_query(self):
         if self.controller.busy or self._qr_open or self._review_open:
             return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网查询。')
+            return
         try:
             raw = self.unlock_music_id.get().strip()
             if not (raw.isascii() and raw.isdigit()):
@@ -736,6 +754,9 @@ class AccountToolPage(ctk.CTkFrame):
 
     def check_connection(self):
         if self.controller.busy or self._qr_open or self._review_open:
+            return
+        if getattr(self.owner, 'demo', False):
+            self.owner.toast('演示模式禁止联网检查。')
             return
         self._set_busy(True, '正在执行只读机台联网检查（不登录玩家、不请求二维码）……')
         self.controller.check_connection()

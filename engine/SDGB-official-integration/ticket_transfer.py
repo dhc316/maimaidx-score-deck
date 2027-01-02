@@ -125,7 +125,7 @@ def ensure_context(notify=lambda text: None):
     local_readiness()
     try:
         return latest_context()
-    except ValueError:
+    except (ValueError, FileNotFoundError, KeyError, json.JSONDecodeError, OSError):
         notify('刷新所选机台正常联网状态；不登录玩家、不写票券……')
         cmd = python_command([str(ROOT / 'live_healthcheck.py'), '--live'])
         proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, encoding='utf-8', errors='replace',
@@ -454,7 +454,7 @@ def apply_once(session, review, notify=lambda text: None, directory=None, bind=N
                 'after_stock': 0, 'expected_stock': TICKET_STOCK,
                 'purchase_date': prep['purchase_date'], 'valid_date': prep['valid_date']}
     wait_for_write_window(session, notify)
-    session.budget.require(80)
+    session.budget.require(160)
     notify('确认期间重新核对账号资料与票券列表；尚未写入……')
     fresh = read_baseline(session)
     if canonical(fresh) != canonical(baseline):
@@ -471,8 +471,12 @@ def apply_once(session, review, notify=lambda text: None, directory=None, bind=N
     try:
         reply = session.rpc.call(API, payload, session.user_id, session.budget, ticket_update=plan)
         record['receipt'] = reply
-        accepted = type(reply.get('returnCode')) is int and reply['returnCode'] == 1
-        state_before = 'RECEIPT_ACCEPTED_NOT_YET_VERIFIED' if accepted else 'SERVER_REJECTED'
+        if isinstance(reply, dict) and type(reply.get('returnCode')) is int:
+            accepted = reply['returnCode'] == 1
+            state_before = 'RECEIPT_ACCEPTED_NOT_YET_VERIFIED' if accepted else 'SERVER_REJECTED'
+        else:
+            accepted = False
+            state_before = 'WRITE_OUTCOME_UNKNOWN'
     except Exception as error:
         accepted = False
         last_event = next((e for e in reversed(getattr(session.rpc, 'events', []))
@@ -606,8 +610,17 @@ def run_ticket_grant(qr, consent, review, notify=lambda text: None, cancel=lambd
                 report['state'] = 'ACCOUNT_HAS_OTHER_TICKET_LOGOUT_UNCONFIRMED'
             elif state == 'CANCELLED_BEFORE_WRITE':
                 report['state'] = 'CANCELLED_LOGOUT_UNCONFIRMED'
-        public_report = report.copy()
-        public_report.pop('protected_record', None)
+        public_report = {k: v for k, v in report.items()
+                         if k not in ('protected_record', 'official_name', 'held_tickets')}
+        verification = report.get('verification')
+        if isinstance(verification, dict):
+            public_report['verification'] = {
+                key: verification[key]
+                for key in ('verified', 'target_exact', 'unrelated_charges_unchanged',
+                            'unrelated_unchanged', 'total_target_stock', 'target_already_present',
+                            'other_ticket_held')
+                if type(verification.get(key)) in (bool, int)
+            }
         try:
             target = Path(evidence_dir or EVIDENCE)
             target.mkdir(parents=True, exist_ok=True)

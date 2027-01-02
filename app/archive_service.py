@@ -142,22 +142,10 @@ def _atomic_write(path,encoded,*,overwrite=False):
             except FileExistsError as error:
                 raise ValueError('请选择一个尚不存在的新文件，避免覆盖存档') from error
             except OSError:
-                # FAT32/exFAT lack hard links; only clean up files we created.
-                try:
-                    dst=path.open('xb')
-                except FileExistsError as error:
-                    raise ValueError('请选择一个尚不存在的新文件，避免覆盖存档') from error
-                try:
-                    with dst:
-                        dst.write(encoded)
-                        dst.flush()
-                        os.fsync(dst.fileno())
-                except BaseException:
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        pass  # Preserve the original write failure.
-                    raise
+                # FAT32/exFAT: publish the already synced file in the same directory.
+                if os.path.lexists(path):
+                    raise FileExistsError('目标文件已存在：'+str(path))
+                os.rename(output.name,path)
     finally:
         Path(output.name).unlink(missing_ok=True)
 
@@ -354,11 +342,8 @@ class ArchiveService:
             users=[r[0] for r in source.execute('SELECT userId FROM "user" LIMIT 1000')]
             selected=users if source_ids is None else source_ids
             if not isinstance(selected,list) or not selected or any(type(uid)is not int or uid not in users for uid in selected):raise ValueError('请选择原库中的玩家')
-            hasher=hashlib.sha256()
-            with path.open('rb') as stream:
-                for chunk in iter(lambda:stream.read(1024*1024),b''):
-                    hasher.update(chunk)
-            digest=hasher.hexdigest();added=[]
+            # Hash the same backup we import, including committed WAL pages.
+            digest=hashlib.sha256(source.serialize()).hexdigest();added=[]
             with self.context():
                 for source_id in selected:
                     fingerprint=digest+':'+str(source_id)
@@ -421,7 +406,9 @@ class ArchiveService:
         elif origin=='snapshot':
             payload,_=_snapshot(local_file(path))
             if payload['sourceUserId']!=source_id:raise ValueError('来源快照的账号或格式发生变化')
-            datasets=payload.get('datasets')
+            datasets=payload['datasets']
+            missing=[key for key in MODELS if key not in datasets]
+            if missing:raise ValueError('来源快照缺少必需数据集：'+'、'.join(missing))
         else:raise ValueError('这个本地空白档案没有同步来源，请使用导入功能')
         with self.context():
             p=self._profile(profile_id);self._replace(p,datasets,source_id,int(time.time()));db.session.commit();return self._label(p)

@@ -1512,7 +1512,8 @@ class DeskApp(ctk.CTk):
             try:
                 data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
                 self.apply_payload(data.get('payload', data))
-                self.toast('草稿已导入，请核对后继续。')
+                self.draft_id = None
+                self.toast('草稿已导入为新编辑内容，请核对后继续。')
             except Exception as e:
                 self.toast('导入失败：' + str(e), error=True)
 

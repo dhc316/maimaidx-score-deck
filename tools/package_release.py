@@ -9,7 +9,8 @@ def main():
     version=meta['version'];runtime_name=meta['program_folder']
     if not runtime_name or runtime_name in ('.','..') or any(c in runtime_name for c in '/\\:'):raise ValueError('Invalid build runtime folder')
     runtime=HOME/'程序'/runtime_name
-    for name in ('maimai-cn-dhcToolkit.exe','SDGBEngine.exe','_internal'):
+    runtime_items=('maimai-cn-dhcToolkit.exe','SDGBEngine.exe','_internal')
+    for name in runtime_items:
         if not (runtime/name).exists():raise FileNotFoundError('Build first: '+name)
     build=HOME/'build';build.mkdir(exist_ok=True);outdir=HOME/'dist';outdir.mkdir(exist_ok=True)
     name='maimai-cn-dhcToolkit-'+version;output=outdir/(name+'-windows-x64.zip')
@@ -21,7 +22,8 @@ def main():
         for folder in ('engine/SDGB-official-integration','engine/SDGB-normal-play-adapter'):
             for source in (HOME/folder).glob('*.py'):shutil.copyfile(source,root/folder/source.name)
         shutil.copytree(HOME/'licenses',root/'licenses')
-        for source in runtime.iterdir():
+        for item in runtime_items:
+            source=runtime/item
             if source.is_dir():shutil.copytree(source,root/source.name)
             else:shutil.copyfile(source,root/source.name)
         meta['program_folder']='.';(root/'release.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf8')

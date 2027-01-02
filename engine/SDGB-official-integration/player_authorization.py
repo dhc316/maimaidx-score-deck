@@ -117,7 +117,7 @@ def exchange(qr, consent, *, preflight_revision=None):
         from normal_play_transfer_v4 import require_ready
     elif preflight_revision == 'SCOREDESK_ROUND_V2':
         from round_transfer import require_ready
-    elif preflight_revision == 'ACCOUNT_TICKET_V2':
+    elif preflight_revision in ('ACCOUNT_TICKET_V2', 'ACCOUNT_ITEM_READONLY_V1', 'ACCOUNT_ITEM_V1'):
         from ticket_transfer import require_ready
     else:
         raise ValueError('未知独立程序修订；没有交换登录码')
@@ -181,7 +181,11 @@ def exchange(qr, consent, *, preflight_revision=None):
                   user_id_mask='…' + str(value['user_id'])[-4:], protected_record=str(file),
                   game_session_started=False, score_uploaded=False,
                   token_reuse_later_not_guaranteed=True)
-    (ROOT / 'evidence' / (session + '.json')).write_text(json.dumps(public, ensure_ascii=False, indent=2), encoding='utf-8')
+    try:
+        (ROOT / 'evidence').mkdir(parents=True, exist_ok=True)
+        (ROOT / 'evidence' / (session + '.json')).write_text(json.dumps(public, ensure_ascii=False, indent=2), encoding='utf-8')
+    except OSError as error:
+        public['evidence_write_error_type'] = type(error).__name__
     return public
 
 

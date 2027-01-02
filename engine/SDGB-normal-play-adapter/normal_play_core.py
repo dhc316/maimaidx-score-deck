@@ -103,13 +103,17 @@ def rating_update(source,profile,ctx,music=None,level=None,achievement=None):
     level=DEFAULT_LEVEL if level is None else level
     achievement=DEFAULT_ACHIEVEMENT if achievement is None else achievement
     before=copy.deepcopy(source);after=copy.deepcopy(source)
-    seen=set()
-    for row in before['ratingList']+before['newRatingList']:
-        if not isinstance(row,dict) or any(type(row.get(k)) is not int for k in ('musicId','level','achievement')):
-            raise ValueError('Rating谱面字段无效')
-        identity=(row['musicId'],row['level'])
-        if identity in seen:raise ValueError('Rating谱面重复')
-        seen.add(identity)
+    def chart_owners(lists):
+        owners={}
+        for name in ('ratingList','newRatingList'):
+            for row in lists[name]:
+                if not isinstance(row,dict) or any(type(row.get(k)) is not int for k in ('musicId','level','achievement')):
+                    raise ValueError('Rating谱面字段无效')
+                identity=(row['musicId'],row['level'])
+                if identity in owners:raise ValueError('Rating谱面重复')
+                owners[identity]=name
+        return owners
+    owners=chart_owners(before)
     def total(rows):return sum(single_rate(r,ctx) for r in rows)
     old=total(before['ratingList']);new=total(before['newRatingList'])
     if (old,new,old+new)!=(profile['playerOldRating'],profile['playerNewRating'],profile['musicRating']):raise ValueError('当前官服Rating无法由本机资源复现，停止而非硬加差值')
@@ -118,7 +122,9 @@ def rating_update(source,profile,ctx,music=None,level=None,achievement=None):
     if meta is None:raise ValueError('本机资源没有该谱面，不能计算Rating')
     version=meta['romVersion']
     cutoff=_b15_cutoff(profile,before)
-    key='ratingList' if version<cutoff else 'newRatingList';limit=35 if version<cutoff else 15
+    # 已上榜谱面沿用原榜归属，仅对未上榜谱面按版本分榜。
+    key=owners.get((music,level),'ratingList' if version<cutoff else 'newRatingList')
+    limit=35 if key=='ratingList' else 15
     rows=after[key];existing=next((r for r in rows if (r['musicId'],r['level'])==(music,level)),None)
     proposed=copy.deepcopy(existing) if existing else {'musicId':music,'level':level,'romVersion':version,'achievement':0}
     proposed.update(achievement=achievement,romVersion=version)
@@ -129,6 +135,7 @@ def rating_update(source,profile,ctx,music=None,level=None,achievement=None):
     totals={'playerOldRating':total(after['ratingList']),'playerNewRating':total(after['newRatingList'])}
     totals['musicRating']=totals['playerOldRating']+totals['playerNewRating'];totals['playerRating']=totals['musicRating']
     totals['highestRating']=max(profile['highestRating'],totals['playerRating']);totals['gradeRating']=0
+    chart_owners(after)
     return after,totals
 
 def special_value(flags,random_value):

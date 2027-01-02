@@ -43,6 +43,7 @@ UNLOCK_KIND_MAP = {'music': ITEM_KIND_MUSIC, 'master': ITEM_KIND_MASTER,
                    'remaster': ITEM_KIND_REMASTER}
 ITEM_PAGE_STRIDE = 10_000_000_000
 PAGE_SIZE = 100
+MAX_PAGE_ROWS = 10000
 PAGE_LIMIT = 64
 ALLOWED_ITEM_KINDS = frozenset((*GENERAL_ITEM_KINDS, *UNLOCK_KIND_MAP.values(), ITEM_KIND_MILE))
 SUPPORTED_KINDS = ALLOWED_ITEM_KINDS
@@ -165,10 +166,11 @@ def _pages(session, kind):
         if type(cursor) is not int or cursor < 0:
             raise ProtocolError('物品列表分页游标无效', reason_code='ITEM_CURSOR_INVALID')
         rows, length = page.get('userItemList'), page.get('length')
-        if ('userItemList' in page and rows is None and type(length) is int
-                and length == 0 and cursor == 0):
-            return
-        if (not isinstance(rows, list) or len(rows) > PAGE_SIZE or
+        if 'userItemList' in page and rows is None:
+            if 'length' in page and (type(length) is not int or length != 0):
+                raise ProtocolError('物品列表类型或数量异常', reason_code='ITEM_LIST_INVALID')
+            rows = []
+        if (not isinstance(rows, list) or len(rows) > MAX_PAGE_ROWS or
                 ('length' in page and (type(length) is not int or length != len(rows)))):
             raise ProtocolError('物品列表类型或数量异常', reason_code='ITEM_LIST_INVALID')
         yield from rows
@@ -375,6 +377,7 @@ def run_account_item_inspection(qr, consent, action, params, notify=lambda text:
             report.update(state='READ_OK_LOGOUT_UNCONFIRMED', logout_error_type=type(error).__name__)
         else:
             report['error_type'] = type(error).__name__
+            report['error'] = str(error)[:300]
     finally:
         report['logout_confirmed'] = session.state == 'CLOSED'
         if report['state'] == 'READ_OK' and not report['logout_confirmed']:
@@ -443,12 +446,10 @@ def build_item_upsert_payload(baseline, context, uid, login_id, login_time,
         if not isinstance(source, dict):
             raise ValueError(f'基线节点 {label} 缺失或结构无效')
         value = source.get(READS[label][1])
-        if label == 'charge':
-            if (value is None and type(source.get('length')) is int and
-                    source.get('length') == 0):
-                value = []
-            if value is None:
-                continue
+        if label == 'charge' and value is None and type(source.get('length')) is int and source.get('length') == 0:
+            value = []
+        if value is None:
+            continue
         if wrapped:
             if not isinstance(value, dict):
                 raise ValueError(f'基线节点 {label} 必须是对象')
@@ -797,7 +798,7 @@ def apply_item_once(session, action, params, review, notify=lambda text: None,
                 'readback_verified': None}
 
     wait_for_write_window(session, notify)
-    session.budget.require(80)
+    session.budget.require(160)
     notify('确认期间重新核对账号资料与物品库存；尚未写入……')
     fresh = read_item_baseline(session, item_kinds)
     if canonical(fresh) != canonical(baseline):
@@ -836,9 +837,12 @@ def apply_item_once(session, action, params, review, notify=lambda text: None,
     else:
         return_code = _write_return_code(
             response=response, event=_last_rpc_event(session.rpc))
-        accepted = (isinstance(response, dict) and
-                    type(response.get('returnCode')) is int and response['returnCode'] == 1)
-        state_before = 'RECEIPT_ACCEPTED_NOT_YET_VERIFIED' if accepted else 'SERVER_REJECTED'
+        if isinstance(response, dict) and type(response.get('returnCode')) is int:
+            accepted = response['returnCode'] == 1
+            state_before = 'RECEIPT_ACCEPTED_NOT_YET_VERIFIED' if accepted else 'SERVER_REJECTED'
+        else:
+            accepted = False
+            state_before = 'WRITE_OUTCOME_UNKNOWN'
     write_attempted = state_before != 'WRITE_NOT_SENT'
     record.update(state=state_before, write_attempted=write_attempted,
                   return_code=return_code)
@@ -947,6 +951,7 @@ def run_account_item_action(qr, consent, action, params, review, notify=lambda t
     except Exception as error:
         if report['state'] == 'STOPPED_WITH_ERROR':
             report['error_type'] = type(error).__name__
+            report['error'] = str(error)[:300]
         else:
             report['logout_error_type'] = type(error).__name__
             if not report['state'].endswith('_LOGOUT_UNCONFIRMED'):

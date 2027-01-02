@@ -57,12 +57,16 @@ class InventoryReadTests(unittest.TestCase):
             for i in cursors])
         self.assertEqual(player.budget.require.call_args_list, [call(5)] * 4)
 
-    def test_empty_null_requires_explicit_zero_length_and_end(self):
-        empty = dict(page(), userItemList=None)
-        self.assertEqual(items.read_user_items(session(empty), [5]), [])
-        for invalid in (dict(empty, length=False), dict(empty, length=1),
-                        dict(empty, nextIndex=5 * STRIDE + 1),
-                        dict(userId=UID, nextIndex=0, userItemList=None)):
+    def test_empty_null_matches_safe_null_member_without_length_field(self):
+        # Real Net.VO.Mai2.UserItemResponseVO has no `length` field and SafeNullMember turns null into [].
+        empty_with_len = dict(page(), userItemList=None)
+        empty_real_vo = dict(userId=UID, nextIndex=0, itemKind=5, userItemList=None)
+        self.assertEqual(items.read_user_items(session(empty_with_len), [5]), [])
+        self.assertEqual(items.read_user_items(session(empty_real_vo), [5]), [])
+        # Larger server page (>100 rows) is also accepted cleanly.
+        many = [item(5, i + 1) for i in range(150)]
+        self.assertEqual(len(items.read_user_items(session(dict(userId=UID, nextIndex=0, itemKind=5, userItemList=many)), [5])), 150)
+        for invalid in (dict(empty_with_len, length=False), dict(empty_with_len, length=1)):
             with self.subTest(invalid=invalid), self.assertRaises(ProtocolError):
                 items.read_user_items(session(invalid), [5])
 
@@ -552,6 +556,37 @@ class TransportTests(unittest.TestCase):
             result = self.wire('UpsertUserAllApi', account_item_update=plan)
             self.assertEqual(result[3], b'encoded')
             encode.assert_called_once()
+
+    def test_item_revisions_wired_into_player_authorization_exchange(self):
+        from datetime import datetime, timedelta, timezone
+        import player_authorization
+        import ticket_transfer as tt
+        now = datetime.now(timezone(timedelta(hours=8)))
+        qr = 'SGWCMAID' + now.strftime('%y%m%d%H%M%S') + 'X' * 40
+        for rev in (items.MODE, items.WRITE_MODE):
+            calls = []
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(player_authorization, 'ROOT', Path(tmp)),
+                patch.object(tt, 'require_ready', side_effect=lambda: calls.append(rev) or {}),
+            ):
+                (Path(tmp) / 'evidence').mkdir()
+                with self.assertRaisesRegex(ValueError, '官服联网检查|最近一次机台联网检查|请先运行'):
+                    player_authorization.exchange(qr, True, preflight_revision=rev)
+            self.assertEqual(calls, [rev])
+
+    def test_build_item_upsert_skips_null_optional_baseline_nodes(self):
+        player, base = write_fixture()
+        base['item_kinds'] = [5, 6, 7]
+        base['items'] = []
+        base['activity'] = {'userActivity': None}
+        base['extend'] = {'userId': UID, 'userExtend': None}
+        prep = items.prepare_song_unlock(player, base, 11820, ['music', 'master', 'remaster'], 'Xaleid◆scopiX')
+        nodes = prep['payload']['upsertUserAll']
+        self.assertNotIn('userActivityList', nodes)
+        self.assertNotIn('userExtend', nodes)
+        self.assertEqual(len(nodes['userItemList']), 3)
+        self.assertEqual(nodes['isNewItemList'], '111')
 
 
 if __name__ == '__main__':

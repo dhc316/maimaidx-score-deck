@@ -6,6 +6,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 
 NOTES = ('tap', 'hold', 'slide', 'touch', 'break')
 JUDGES = ('critical_perfect', 'perfect', 'great', 'good', 'miss')
@@ -100,25 +101,48 @@ def _lines(tokens):
                  cy=sum(t['cy'] for t in line) / len(line), h=max(t['h'] for t in line)) for line in lines]
 
 
-def _table(tokens, *, table_numbers=None):
+def _result_region(tokens):
+    """Estimate row pitch by note index so skipped labels don't stretch the table."""
     anchors = {}
+    pitches = []
+    previous = None
+    end = float('inf')
     for token in tokens:
         name = compact(token['text'])
         match = re.match(r'^(tap|hold|slide|touch|break)(?:[\u4e00-\u9fff]|$)', name)
-        if match:
-            # Tokens are top-to-bottom: keep the upper screen's first full set.
-            anchors.setdefault(match[1], token)
-            if len(anchors) == len(NOTES):
+        if not match:
+            continue
+        index = NOTES.index(match[1])
+        if previous is not None:
+            delta = index - previous
+            dy = token['cy'] - last_y
+            if delta <= 0:
+                if dy < token['h'] * .6:
+                    continue
+                end = token['cy']
                 break
+            pitch = dy / delta
+            if pitches and pitch > median(pitches) * 1.8:
+                end = token['cy']
+                break
+            pitches.append(pitch)
+        anchors[match[1]] = token
+        previous, last_y = index, token['cy']
+    gap = median(pitches) if pitches else 0
+    # The same result can span two distant screens. Only a second table ends it.
+    if end < float('inf'):
+        tokens = [t for t in tokens if t['cy'] < end]
+    return tokens, anchors, gap
+
+
+def _table(tokens, anchors, gap, *, table_numbers=None):
     matrix = {note: {judge: '' for judge in JUDGES} for note in NOTES}
     warnings = []
     if len(anchors) < 3:
         return matrix, ['未找到完整的TAP/HOLD/SLIDE/TOUCH/BREAK判定表，请裁剪清晰的成绩区域或手动补全']
     ordered = sorted(anchors.values(), key=lambda t: t['cy'])
-    gaps = sorted(b['cy'] - a['cy'] for a, b in zip(ordered, ordered[1:]) if b['cy'] > a['cy'])
-    if len(gaps) != len(ordered) - 1:
+    if any(b['cy'] <= a['cy'] for a, b in zip(ordered, ordered[1:])):
         return matrix, ['判定表行位置重叠，请手动核对']
-    gap = gaps[len(gaps) // 2]
     first_y = min(t['cy'] for t in ordered)
     header = [t for t in tokens if first_y - gap * 2.8 < t['cy'] < first_y - gap * .42]
     columns = {}
@@ -149,8 +173,10 @@ def _table(tokens, *, table_numbers=None):
         return matrix, ['判定表列位置重叠，请手动核对']
     if table_numbers is not None:
         # Even an uncertain cell must not double as a timing count or song ID.
+        top = first_y - NOTES.index(next(iter(anchors))) * gap
+        bottom = ordered[-1]['cy'] + (len(NOTES) - 1 - NOTES.index(next(reversed(anchors)))) * gap
         table_numbers.update((t['cx'], t['cy']) for t in tokens
-                             if first_y - gap * .43 <= t['cy'] <= ordered[-1]['cy'] + gap * .43
+                             if top - gap * .43 <= t['cy'] <= bottom + gap * .43
                              and centers[0] - spacing * .62 <= t['cx'] <= centers[-1] + spacing * .62
                              and t['text'].isdigit())
     for note, anchor in anchors.items():
@@ -312,20 +338,45 @@ def _matches(catalog, title, display_id, kind, level, notes):
     return candidates[:16], chosen
 
 
-def _timing_counts(tokens, fields):
+def _timing_counts(tokens, fields, warnings):
+    choices = {'fast': [], 'late': []}
+    for line in _lines(tokens):
+        # Keep the number's identity even for English labels split by OCR.
+        ordered = sorted(line['tokens'], key=lambda t: t['x'])
+        for match in re.finditer(r'\b(fast|late)\s*[:：]?\s*(\d+)\b', line['text'], re.I):
+            key = match[1].lower()
+            offset = match.start(2)
+            for token in ordered:
+                if offset < len(token['text']):
+                    if token['text'].isdigit():
+                        choices[key].append((0, token))
+                    else:
+                        fields[key] = int(match[2])
+                    break
+                offset -= len(token['text']) + 1
     for label in tokens:
         key = {'快': 'fast', '慢': 'late'}.get(label['text'])
-        if not key or key in fields:
+        if not key or key in fields or choices[key]:
             continue
         h = label['h']
         candidates = (t for t in tokens if t['x'] >= label['x']
                       and 0 <= t['cx'] - label['cx'] <= h * 6
                       and -h * .8 <= t['cy'] - label['cy'] <= h * 2.2
                       and re.fullmatch(r'\d{1,5}', t['text']))
-        nearest = min(candidates, key=lambda t: (t['cx'] - label['cx']) ** 2
-                      + (t['cy'] - label['cy']) ** 2, default=None)
-        if nearest is not None:
-            fields[key] = int(nearest['text'])
+        choices[key] = [((t['cx'] - label['cx']) ** 2 + (t['cy'] - label['cy']) ** 2, t)
+                        for t in candidates]
+    fast, late = choices['fast'], choices['late']
+    if fast and late:
+        pair = min(((fd + ld, f, l) for fd, f in fast for ld, l in late if f is not l),
+                   key=lambda p: p[0], default=None)
+        if pair is None:
+            warnings.append('FAST/LATE（快/慢）仅识别到同一个数字，归属不明，请手动核对')
+            return
+        fields['fast'], fields['late'] = int(pair[1]['text']), int(pair[2]['text'])
+    else:
+        for key, options in choices.items():
+            if options:
+                fields[key] = int(min(options, key=lambda p: p[0])[1]['text'])
 
 
 def parse_tokens(rows, catalog=()):
@@ -335,7 +386,8 @@ def parse_tokens(rows, catalog=()):
         r'最高成[绩績]|历史最佳|歷史最佳|自己ベスト|personal\s*best', line['text'], re.I)), None)
     if footer is not None:
         tokens = [t for t in tokens if t['cy'] < footer]
-        lines = _lines(tokens)
+    tokens, anchors, gap = _result_region(tokens)
+    lines = _lines(tokens)
     fields, info, warnings = {}, {}, []
     marks = [t for t in tokens if t['text'].startswith('%')]
     percentages = []
@@ -349,6 +401,21 @@ def parse_tokens(rows, catalog=()):
         match = _PERCENT.search(text)
         if match and 0 <= float(match[1]) <= 101:
             percentages.append((token, match))
+    # Cabinet best scores can precede the table. Exclude the local value, not the rest of the screen.
+    for line in lines:
+        if '我的最佳' not in compact(line['text']):
+            continue
+        label = next((t for t in line['tokens'] if '我的最佳' in compact(t['text'])), line)
+        same = [t for t, _ in percentages if t in line['tokens']]
+        nearby = same or [t for t, _ in percentages
+                          if abs(t['cy'] - label['cy']) <= label['h'] * 2.2
+                          and label['x'] - label['h'] * 6 <= t['x'] <= label.get('right', label['x']) + label['h'] * 6
+                          and not any(t in row['tokens'] and re.search(r'达成率|達成率', row['text'])
+                                      for row in lines)]
+        if nearby:
+            best = label if label in nearby else min(
+                nearby, key=lambda t: (t['cy'] - label['cy']) ** 2 + (t['x'] - label.get('right', label['x'])) ** 2)
+            percentages = [(t, m) for t, m in percentages if t is not best]
     if percentages:
         # The highest-best footer is NOT the current result: select the large result first.
         token, match = max(percentages, key=lambda item: (item[0]['h'], -item[0]['y']))
@@ -367,23 +434,19 @@ def parse_tokens(rows, catalog=()):
             level_token = token
             break
     table_numbers = set()
-    matrix, table_warnings = _table(tokens, table_numbers=table_numbers)
+    matrix, table_warnings = _table(tokens, anchors, gap, table_numbers=table_numbers)
     warnings.extend(table_warnings)
     outside = [t for t in tokens if (t['cx'], t['cy']) not in table_numbers]
     title, kind, display_id, conflicting_ids = _header(outside, lines, catalog, result_y, level_token)
     for line in lines:
         text = line['text']
-        for key in ('fast', 'late'):
-            match = re.search(r'\b' + key + r'\s*[:：]?\s*(\d+)\b', text, re.I)
-            if match:
-                fields[key] = int(match[1])
         for pair in _SCORE_PAIR.finditer(text):
             values = int(pair[2].replace(',', '')), int(pair[3].replace(',', ''))
             if pair['dx']:
                 fields['dx_score'], info['dx_max'] = values
             else:
                 line.setdefault('combo_pairs', []).append(values)
-    _timing_counts(outside, fields)
+    _timing_counts(outside, fields, warnings)
     # Resolve split DX scores before Max Combo, even when both pairs share a row.
     if 'dx_score' not in fields:
         # Judgment counts on the left can shift the start of either OCR line.
