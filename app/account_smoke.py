@@ -85,7 +85,6 @@ def run_account_configured_smoke(app, capture):
     assert page is not None
     app.show_page('account'); page.refresh(); app.update()
     assert 'Local test cabinet' in page.summary_labels['machine'].cget('text')
-    assert 'Local test account' in page.summary_labels['account'].cget('text')
     assert page.summary_labels['resource'].cget('text') != '未配置 Package 目录'
     # Fake package intentionally has a non-matching DLL hash. Preflight must stop
     # locally before any QR request or healthcheck network call.

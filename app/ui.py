@@ -112,7 +112,6 @@ class DeskApp(ctk.CTk):
 
         initial = 'work' if (
             self.service.profiles.active_machine()
-            and self.service.profiles.active_account()
             and self.service.config.get('game_package')
         ) else 'settings'
         self.show_page(initial)
@@ -303,7 +302,7 @@ class DeskApp(ctk.CTk):
             'unlock': ('歌曲解锁', '独立于成绩上传与物品发放 · 仅补写缺失难度权限，绝不改动成绩与游玩次数'),
             'archive': ('存档中心', '独立本地档案 · 资料浏览、筛选与离线快照管理'),
             'history': ('历史与草稿', '回执核对 · 脱敏导出 · 本地草稿管理'),
-            'settings': ('设备与设置', '机台 / 账号 / 等待节奏 / 游戏资源 · 默认纯离线'),
+            'settings': ('设备与设置', '机台 / 等待节奏 / 游戏资源 · 账号随扫码自动识别 · 默认纯离线'),
             'help': ('使用说明', '完整流程、兼容性要求与常见问题'),
         }
         self.heading.configure(text=titles[key][0])
@@ -1152,11 +1151,11 @@ class DeskApp(ctk.CTk):
         self.settings_scroll = scroll
         scroll.grid_columnconfigure((0, 1), weight=1)
 
-        # Row 0: Two-Column Machine + Account Floating Cards
+        # Row 0: Two-Column Machine + Game Resource Cards (账号随扫码二维码自动识别)
         device = th.card(scroll, radius=22)
         device.grid(row=0, column=0, sticky='nsew', padx=(0, 8), pady=(0, 12))
         th.label(device, 'DIY 机台配置', 16, True).pack(anchor='w', padx=20, pady=(18, 2))
-        th.label(device, 'Keychip 仍走正常官服认证，本地机台名仅作备注。', 10, color=th.MUTED).pack(anchor='w', padx=20, pady=(0, 10))
+        th.label(device, 'Keychip 仍走正常官服认证，本地机台名仅作备注；玩家账号随扫码自动识别，无需提前配置。', 10, color=th.MUTED, wraplength=440, justify='left').pack(anchor='w', padx=20, pady=(0, 10))
         self.machine_select = th.option_menu(device, values=[''], command=lambda v: self.choose_profile('machine', v), height=36)
         self.machine_select.pack(fill='x', padx=20, pady=(0, 8))
         self.machine_fields = {}
@@ -1171,26 +1170,27 @@ class DeskApp(ctk.CTk):
         th.button(d_act, '另存为新机台', lambda: self.save_profile('machine', True), variant='soft', width=116, height=36).pack(side='left', padx=8)
         th.button(d_act, '删除机台', lambda: self.delete_profile('machine'), variant='danger', width=92, height=36).pack(side='right')
 
-        account = th.card(scroll, radius=22)
-        account.grid(row=0, column=1, sticky='nsew', padx=(8, 0), pady=(0, 12))
-        th.label(account, '账号备注与扫码绑定', 16, True).pack(anchor='w', padx=20, pady=(18, 2))
-        th.label(account, '首次扫码登录自动绑定真实身份，不修改官方昵称。', 10, color=th.MUTED).pack(anchor='w', padx=20, pady=(0, 10))
-        self.account_select = th.option_menu(account, values=[''], command=lambda v: self.choose_profile('account', v), height=36)
-        self.account_select.pack(fill='x', padx=20, pady=(0, 8))
-        th.label(account, '账号本地备注', 10, True, th.MUTED).pack(anchor='w', padx=22, pady=(5, 2))
-        self.account_name = tk.StringVar()
-        th.entry(account, textvariable=self.account_name, height=38, size=13).pack(fill='x', padx=20, pady=(0, 10))
-        bind_box = th.soft_panel(account, radius=14, fg=th.SURFACE_TINT)
-        bind_box.pack(fill='x', padx=20, pady=(2, 12))
-        self.binding_label = th.label(bind_box, '', 11, color=th.INK_SOFT, wraplength=400, justify='left')
-        self.binding_label.pack(anchor='w', padx=14, pady=10)
-        a_act = ctk.CTkFrame(account, fg_color='transparent')
-        a_act.pack(fill='x', padx=20, pady=(6, 18))
-        th.button(a_act, '保存备注', lambda: self.save_profile('account'), variant='primary', width=104, height=36).pack(side='left')
-        th.button(a_act, '添加为新账号', lambda: self.save_profile('account', True), variant='soft', width=116, height=36).pack(side='left', padx=8)
-        th.button(a_act, '删除账号', lambda: self.delete_profile('account'), variant='danger', width=92, height=36).pack(side='right')
+        paths = th.card(scroll, radius=22)
+        paths.grid(row=0, column=1, sticky='nsew', padx=(8, 0), pady=(0, 12))
+        th.label(paths, '游戏客户端资源（双模式）', 16, True).pack(anchor='w', padx=20, pady=(18, 2))
+        th.label(paths, '支持直接放入根目录 sdgb-deps，或手动选择外部 Package 目录。', 10, color=th.MUTED).pack(anchor='w', padx=20, pady=(0, 6))
+        pbox = th.soft_panel(paths, radius=14, fg=th.SURFACE_TINT)
+        pbox.pack(fill='x', padx=20, pady=(2, 10))
+        self.game_path_label = th.label(pbox, self.service.config['game_package'] or '未配置：请将依赖放入根目录 sdgb-deps 或选择外部 Package 目录', 11, color=th.INK_SOFT, justify='left', wraplength=420)
+        self.game_path_label.pack(anchor='w', padx=12, pady=10)
+        pkg_row = ctk.CTkFrame(paths, fg_color='transparent')
+        pkg_row.pack(fill='x', padx=20, pady=(0, 8))
+        th.button(pkg_row, '选择外部 Package 目录', self.choose_game_package, variant='primary', width=186, height=36).pack(side='left')
+        th.button(pkg_row, '使用内置 sdgb-deps', self.use_bundled_deps, variant='soft', width=152, height=36).pack(side='left', padx=(8, 0))
+        th.button(pkg_row, '打开 sdgb-deps', self.open_bundled_deps, variant='subtle', width=116, height=36).pack(side='left', padx=(8, 0))
+        th.label(paths, f'本软件数据目录：{rt.DATA}', 10, color=th.MUTED, justify='left', wraplength=440).pack(anchor='w', padx=20, pady=(2, 10))
+        action = ctk.CTkFrame(paths, fg_color='transparent')
+        action.pack(fill='x', padx=20, pady=(0, 18))
+        th.button(action, '本地自检', self.selfcheck, variant='soft', width=98, height=34).pack(side='left')
+        th.button(action, '检查官服联网', self.check_connection, variant='soft', width=122, height=34).pack(side='left', padx=8)
+        th.button(action, '打开数据目录', lambda: os.startfile(rt.DATA), variant='subtle', width=110, height=34).pack(side='left')
 
-        # Row 1: Wait Time + Game Resource Cards
+        # Row 1: Wait Time + Selfcheck Output Panel
         pace = th.card(scroll, radius=22)
         pace.grid(row=1, column=0, sticky='nsew', padx=(0, 8), pady=(0, 12))
         self.pace_card = pace
@@ -1215,32 +1215,11 @@ class DeskApp(ctk.CTk):
         th.label(wait_note, '备注：开发者实测登录后等待时长小于歌曲长度会上传失败', 11, True, th.WARNING, anchor='w', justify='left', wraplength=410).pack(anchor='w', padx=12, pady=8)
         th.button(pace, '保存等待设置', self.save_settings, variant='primary', width=134, height=36).pack(anchor='w', padx=20, pady=(8, 18))
 
-        paths = th.card(scroll, radius=22)
-        paths.grid(row=1, column=1, sticky='nsew', padx=(8, 0), pady=(0, 12))
-        th.label(paths, '游戏客户端资源（双模式）', 16, True).pack(anchor='w', padx=20, pady=(18, 2))
-        th.label(paths, '支持直接放入根目录 sdgb-deps，或手动选择外部 Package 目录。', 10, color=th.MUTED).pack(anchor='w', padx=20, pady=(0, 6))
-        pbox = th.soft_panel(paths, radius=14, fg=th.SURFACE_TINT)
-        pbox.pack(fill='x', padx=20, pady=(2, 10))
-        self.game_path_label = th.label(pbox, self.service.config['game_package'] or '未配置：请将依赖放入根目录 sdgb-deps 或选择外部 Package 目录', 11, color=th.INK_SOFT, justify='left', wraplength=420)
-        self.game_path_label.pack(anchor='w', padx=12, pady=10)
-        pkg_row = ctk.CTkFrame(paths, fg_color='transparent')
-        pkg_row.pack(fill='x', padx=20, pady=(0, 8))
-        th.button(pkg_row, '选择外部 Package 目录', self.choose_game_package, variant='primary', width=186, height=36).pack(side='left')
-        th.button(pkg_row, '使用内置 sdgb-deps', self.use_bundled_deps, variant='soft', width=152, height=36).pack(side='left', padx=(8, 0))
-        th.button(pkg_row, '打开 sdgb-deps', self.open_bundled_deps, variant='subtle', width=116, height=36).pack(side='left', padx=(8, 0))
-        th.label(paths, f'本软件数据目录：{rt.DATA}', 10, color=th.MUTED, justify='left', wraplength=440).pack(anchor='w', padx=20, pady=(2, 10))
-        action = ctk.CTkFrame(paths, fg_color='transparent')
-        action.pack(fill='x', padx=20, pady=(0, 18))
-        th.button(action, '本地自检', self.selfcheck, variant='soft', width=98, height=34).pack(side='left')
-        th.button(action, '检查官服联网', self.check_connection, variant='soft', width=122, height=34).pack(side='left', padx=8)
-        th.button(action, '打开数据目录', lambda: os.startfile(rt.DATA), variant='subtle', width=110, height=34).pack(side='left')
-
-        # Row 2: Selfcheck Output Panel
         check_card = th.card(scroll, radius=22)
-        check_card.grid(row=2, column=0, columnspan=2, sticky='ew')
-        th.label(check_card, '自检与连通诊断', 13, True, th.INK).pack(anchor='w', padx=20, pady=(14, 6))
-        self.check_text = ctk.CTkTextbox(check_card, height=144, fg_color=th.INPUT_BG, text_color=th.INK_SOFT, font=th.font(11, mono=True), corner_radius=14, border_width=0)
-        self.check_text.pack(fill='x', padx=20, pady=(0, 16))
+        check_card.grid(row=1, column=1, sticky='nsew', padx=(8, 0), pady=(0, 12))
+        th.label(check_card, '自检与连通诊断', 16, True, th.INK).pack(anchor='w', padx=20, pady=(18, 8))
+        self.check_text = ctk.CTkTextbox(check_card, height=196, fg_color=th.INPUT_BG, text_color=th.INK_SOFT, font=th.font(11, mono=True), corner_radius=14, border_width=0)
+        self.check_text.pack(fill='both', expand=True, padx=20, pady=(0, 18))
         self.check_text.insert('1.0', '点击「本地自检」核对文件与本地通信参数（纯离线）；点击「检查官服联网」验证机台只读连通。')
         self.check_text.configure(state='disabled')
         self.refresh_profiles()
@@ -1273,34 +1252,27 @@ class DeskApp(ctk.CTk):
     def refresh_identity(self):
         try:
             s = self.service.profiles.selected()
-            self.identity_label.configure(text=f"{s['account']['name']} {s['account_mask']}  ·  {s['machine']['name']}")
+            self.identity_label.configure(text=f"机台：{s['machine']['name']}  ·  扫码即登")
         except Exception:
-            self.identity_label.configure(text='未配置机台 / 账号')
+            self.identity_label.configure(text='未配置机台')
         self.refresh_connectivity()
 
     def refresh_profiles(self):
         r = self.service.profiles
         r.reload()
         self.profile_maps = {}
-        for kind, widget in [('machine', self.machine_select), ('account', self.account_select)]:
-            mapping = {f"{x['name']}  [{x['id'][:8]}]": x['id'] for x in r.data[kind + 's']}
-            self.profile_maps[kind] = mapping
-            widget.configure(values=list(mapping) or ['尚未添加'])
-            widget.set(next((k for k, v in mapping.items() if v == r.data['active_' + kind]), '尚未添加'))
+        mapping = {f"{x['name']}  [{x['id'][:8]}]": x['id'] for x in r.data['machines']}
+        self.profile_maps['machine'] = mapping
+        self.machine_select.configure(values=list(mapping) or ['尚未添加'])
+        self.machine_select.set(next((k for k, v in mapping.items() if v == r.data['active_machine']), '尚未添加'))
         for key, var in self.machine_fields.items():
             var.set(r.active_machine().get(key, ''))
-        self.account_name.set(r.active_account().get('name', ''))
-        binding = r.binding()
-        mask = '…' + str(binding['user_id'])[-4:] if binding else '未绑定'
-        self.binding_label.configure(
-            text='身份：' + mask + (' · 官方昵称：' + str(binding.get('official_name', '未记录')) if binding else '（首次扫码正常登录后自动绑定）')
-        )
         self.refresh_identity()
 
     def choose_profile(self, kind, value):
         try:
             if self.service.busy:
-                raise ValueError('任务期间不能切换机台或账号')
+                raise ValueError('任务期间不能切换机台')
             self.service.profiles.activate(kind, self.profile_maps[kind][value])
             self.refresh_profiles()
         except Exception as e:
@@ -1312,12 +1284,9 @@ class DeskApp(ctk.CTk):
             if self.service.busy:
                 raise ValueError('任务期间不能修改配置')
             r = self.service.profiles
-            if kind == 'machine':
-                r.save_machine(**{k: v.get().strip() for k, v in self.machine_fields.items()}, profile_id=None if new else r.active_machine().get('id'))
-            else:
-                r.save_account(self.account_name.get(), None if new else r.active_account().get('id'))
+            r.save_machine(**{k: v.get().strip() for k, v in self.machine_fields.items()}, profile_id=None if new else r.active_machine().get('id'))
             self.refresh_profiles()
-            self.toast('本地配置已保存。')
+            self.toast('本地机台配置已保存。')
         except Exception as e:
             self.toast(str(e), error=True)
 
@@ -1326,23 +1295,18 @@ class DeskApp(ctk.CTk):
             if self.service.busy:
                 raise ValueError('任务期间不能删除配置')
             r = self.service.profiles
-            current = r.active_machine() if kind == 'machine' else r.active_account()
+            current = r.active_machine()
             if not current:
-                raise ValueError('当前没有可删除的' + ('机台配置' if kind == 'machine' else '账号配置'))
-            label = '机台' if kind == 'machine' else '账号'
-            extra = '\n同时会移除该账号对应的本地身份绑定记录。' if kind == 'account' else ''
-            if not messagebox.askyesno(f'删除{label}', f"确定删除当前{label}「{current['name']}」？{extra}", parent=self, default='no'):
+                raise ValueError('当前没有可删除的机台配置')
+            if not messagebox.askyesno('删除机台', f"确定删除当前机台「{current['name']}」？", parent=self, default='no'):
                 return
-            if kind == 'machine':
-                r.delete_machine(current['id'])
-            else:
-                r.delete_account(current['id'])
+            r.delete_machine(current['id'])
             self.refresh_profiles()
             if getattr(self, 'account_page', None) is not None:
                 self.account_page.refresh()
             if getattr(self, 'unlock_page', None) is not None:
                 self.unlock_page.refresh()
-            self.toast(f'已删除{label}配置。')
+            self.toast('已删除机台配置。')
         except Exception as e:
             self.toast(str(e), error=True)
 
@@ -1579,7 +1543,7 @@ class DeskApp(ctk.CTk):
         c.pack(fill='both', expand=True, padx=20, pady=20)
         th.label(c, f"{mode_label(p['mode'])}本地预览", 21, True).pack(anchor='w', padx=22, pady=(18, 6))
         j = summary['job']
-        lines = [f"机台：{j['machine']['name']}   ·   账号：{j['account']['name']} {j['account_mask']}", '']
+        lines = [f"机台：{j['machine']['name']}   ·   账号：随扫码二维码自动识别", '']
         for i, track in enumerate(p['tracks'], 1):
             _, m = self.service.validate(track)
             rate_seg = f" · Rating {m['rating']}" if m.get('rating') is not None else ''
@@ -1610,7 +1574,7 @@ class DeskApp(ctk.CTk):
             return
         win = ctk.CTkToplevel(self)
         win.title('玩家本人授权 · 扫码核对差分')
-        win.geometry('660x470')
+        win.geometry('680x490')
         win.transient(self)
         win.grab_set()
         win.configure(fg_color=th.BG)
@@ -1618,21 +1582,46 @@ class DeskApp(ctk.CTk):
         card_w = th.card(win, radius=24)
         card_w.pack(fill='both', expand=True, padx=20, pady=20)
         selected = self.service.profiles.selected()
-        th.label(card_w, '准备新鲜登录二维码', 21, True).pack(anchor='w', padx=24, pady=(20, 6))
-        th.label(card_w, f"所选账号：{selected['account']['name']} {selected['account_mask']} · 先读取真实基线并弹出最终确认，不踢其他会话。", 11, color=th.MUTED, justify='left').pack(anchor='w', padx=24, pady=(0, 12))
-        qr = tk.StringVar()
-        entry = th.entry(card_w, textvariable=qr, show='•', height=42, placeholder='粘贴 SGWCMAID 开头登录码，或从图片读取')
+        th.label(card_w, '扫描或粘贴新鲜登录码', 21, True).pack(anchor='w', padx=24, pady=(20, 4))
+        th.label(card_w, f"机台：{selected['machine']['name']} · 账号随二维码自动识别，先读取真实基线并弹出最终确认，不踢其他会话。", 11, color=th.MUTED, justify='left', wraplength=590).pack(anchor='w', padx=24, pady=(0, 12))
+        th.label(card_w, '登录码内容（直接 Ctrl+V 粘贴 SGWCMAID 开头文本，或点击下方按钮读取）', 11, True, th.INK_SOFT).pack(anchor='w', padx=24, pady=(0, 6))
+        entry = th.entry(
+            card_w,
+            height=44,
+            size=12,
+            radius=14,
+            fg_color='#F8FAFF',
+            border_color=th.BORDER_STRONG,
+            border_width=1.5,
+            placeholder='在此粘贴 SGWCMAID 开头登录码（Ctrl+V），或点击下方按钮读取',
+        )
         entry.pack(fill='x', padx=24)
+
+        def paste_clip():
+            try:
+                text = win.clipboard_get().strip()
+            except tk.TclError:
+                messagebox.showwarning('剪贴板为空', '未读取到剪贴板文本，请先复制 SGWCMAID 登录码。', parent=win)
+                return
+            entry.delete(0, 'end')
+            entry.insert(0, text)
+            entry.focus_set()
 
         def image():
             path = filedialog.askopenfilename(parent=win, title='选择新鲜登录二维码图片', filetypes=[('图片', '*.png *.jpg *.jpeg *.bmp')])
             if path:
                 try:
-                    qr.set(self.service.decode_qr(path))
+                    decoded = self.service.decode_qr(path)
+                    entry.delete(0, 'end')
+                    entry.insert(0, decoded)
                 except Exception as e:
                     messagebox.showerror('未读码', str(e), parent=win)
 
-        th.button(card_w, '从二维码图片读取', image, variant='soft', width=176, icon_name='camera').pack(anchor='w', padx=24, pady=12)
+        qr_btns = ctk.CTkFrame(card_w, fg_color='transparent')
+        qr_btns.pack(fill='x', padx=24, pady=12)
+        th.button(qr_btns, '从剪贴板粘贴', paste_clip, variant='soft', width=136, height=36).pack(side='left')
+        th.button(qr_btns, '从二维码图片读取', image, variant='secondary', width=176, height=36, icon_name='camera').pack(side='left', padx=(8, 0))
+        th.button(qr_btns, '清空', lambda: entry.delete(0, 'end'), variant='subtle', width=76, height=36).pack(side='left', padx=(8, 0))
         th.label(card_w, '二维码 10 分钟有效；原扫码网关为 HTTP，成绩接口验证 TLS。', 11, color=th.WARNING, justify='left').pack(anchor='w', padx=24, pady=(2, 8))
         consent = tk.BooleanVar()
         ctk.CTkCheckBox(card_w, text='本人授权本次登录、基线读取及再次确认后的本轮提交。', variable=consent, font=th.font(11), text_color=th.INK, fg_color=th.ACCENT).pack(anchor='w', padx=24, pady=8)
@@ -1641,8 +1630,8 @@ class DeskApp(ctk.CTk):
             if not consent.get():
                 messagebox.showwarning('需要本人授权', '请本人勾选授权。', parent=win)
                 return
-            secret = qr.get().strip()
-            qr.set('')
+            secret = entry.get().strip()
+            entry.delete(0, 'end')
             try:
                 self.service.start_round(payload, secret, True)
                 win.destroy()
@@ -1670,7 +1659,7 @@ class DeskApp(ctk.CTk):
         card_w = th.card(win, radius=24)
         card_w.pack(fill='both', expand=True, padx=20, pady=20)
         th.label(card_w, '核对整轮官服差分', 21, True).pack(anchor='w', padx=24, pady=(18, 4))
-        th.label(card_w, f"{s['account_alias']} {s['user_mask']} · 官方昵称：{s.get('official_name', '')}", 12, color=th.MUTED).pack(anchor='w', padx=24, pady=(0, 10))
+        th.label(card_w, f"官方昵称：{s.get('official_name') or '未返回'}（{s.get('user_mask', '')}）", 12, color=th.MUTED).pack(anchor='w', padx=24, pady=(0, 10))
         mode_name = {1: '单首', 2: '两首', 3: '标准三曲', 4: '四首'}[len(s['tracks'])]
         lines = [f"机台：{s['machine_alias']} / 官服门店：{s['official_store']} · 模式：{mode_name}", '']
         previous = s.get('previous_attempts', {})

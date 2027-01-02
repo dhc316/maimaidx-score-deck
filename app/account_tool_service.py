@@ -70,14 +70,9 @@ class AccountToolController:
         try:
             registry.reload()
             machine = copy.deepcopy(registry.active_machine())
-            account = copy.deepcopy(registry.active_account())
+            account = dict(id='qr-direct', name='扫码账号')
         except Exception as error:
             machine, account, binding_error = {}, {}, str(error)
-        try:
-            if account:
-                binding = registry.binding(account)
-        except Exception as error:
-            binding_error = str(error)
         package = str(self.desk.config.get('game_package') or '')
         package_path = Path(package) if package else None
         package_ok = bool(package_path and (package_path / 'config_common.json').is_file()
@@ -101,9 +96,9 @@ class AccountToolController:
         except Exception as error:
             health_error = str(error)
             health = dict(ok=False, error=health_error, remaining_seconds=0)
-        return dict(machine=machine, account=account, binding=binding, binding_error=binding_error,
+        return dict(machine=machine, account=account, binding=None, binding_error=binding_error,
                     package=package, package_ok=package_ok, health=health,
-                    ready=bool(machine and account and package_ok and binding_error is None))
+                    ready=bool(machine and package_ok and binding_error is None))
 
     @rt.synchronized
     def _run_preflight(self, mode, ticket=None, *, action=None, params=None):
@@ -217,8 +212,6 @@ class AccountToolController:
         if self.busy:
             raise ValueError('已有账号工具任务正在运行')
         selected = self.desk.profiles.selected()
-        account_id = selected['account']['id']
-        expected = selected.get('expected_user_id')
         self._state(True); self.writing = False; self.committed = False
         self.cancelled.clear(); self.log = []
         self.emit('phase', 'login')
@@ -230,8 +223,9 @@ class AccountToolController:
         def review(summary, budget):
             gate = threading.Event(); decision = [False]
             payload = dict(summary)
-            payload.update(account_alias=selected['account']['name'], machine_alias=selected['machine']['name'],
-                           user_mask=summary.get('user_mask') or selected.get('account_mask', ''))
+            payload.update(account_alias=summary.get('official_name') or summary.get('user_mask') or '扫码账号',
+                           machine_alias=selected['machine']['name'],
+                           user_mask=summary.get('user_mask') or '')
             with self._state_lock:
                 if self.cancelled.is_set():return False
                 self._review = (gate, decision)
@@ -248,8 +242,7 @@ class AccountToolController:
                 with self._state_lock:self._review = None
 
         def bind_link(uid, name):
-            self.desk.profiles.bind(account_id, uid, name)
-            self.emit('profiles', None)
+            pass
 
         def worker():
             result = None
@@ -257,23 +250,24 @@ class AccountToolController:
                 if item_action:
                     from account_item_transfer import run_account_item_action
                     result = run_account_item_action(qr, True, action, validated, review, self.notify,
-                                                     self.cancelled.is_set, bind_link, expected_user_id=expected)
+                                                     self.cancelled.is_set, bind_link, expected_user_id=None)
                     result['action'] = action
                 elif action in ('inspect_mile', 'inspect_song', 'inspect_item'):
                     from account_item_transfer import run_account_item_inspection
                     result = run_account_item_inspection(qr, True, action, validated, self.notify,
-                                                         self.cancelled.is_set, bind_link, expected_user_id=expected)
+                                                         self.cancelled.is_set, bind_link, expected_user_id=None)
                     result['action'] = action
                 else:
                     from ticket_transfer import run_ticket_grant
                     result = run_ticket_grant(qr, True, review, self.notify, self.cancelled.is_set,
-                                              bind_link, expected_user_id=expected, directory=None,
+                                              bind_link, expected_user_id=None, directory=None,
                                               ticket_id=ticket['id'])
-                result.update(account_alias=selected['account']['name'], machine_alias=selected['machine']['name'])
+                result.update(account_alias=result.get('official_name') or result.get('user_mask') or '扫码账号',
+                              machine_alias=selected['machine']['name'])
             except Exception as error:
                 result = dict(state='WRITE_OUTCOME_UNKNOWN' if self.writing else 'STOPPED_WITH_ERROR', action=action,
-                              account_alias=selected['account']['name'], machine_alias=selected['machine']['name'],
-                              user_mask=selected.get('account_mask', ''), error_type=type(error).__name__,
+                              account_alias='扫码账号', machine_alias=selected['machine']['name'],
+                              user_mask='', error_type=type(error).__name__,
                               error=self.error_text(error))
                 if item_action:
                     result.update(write_attempted=self.writing, succeeded=False, already_satisfied=False,

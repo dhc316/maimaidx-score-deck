@@ -132,7 +132,7 @@ class DeskService:
         try:
             machine=self.profiles.selected()['machine']
         except Exception:
-            return dict(ok=False,remaining_seconds=0,store_name='',reason='尚未配置机台/账号')
+            return dict(ok=False,remaining_seconds=0,store_name='',reason='尚未配置机台')
         latest=None;latest_mtime=None
         try:
             for path in (rt.ENGINE/'evidence').glob('*-health-*.json'):
@@ -357,14 +357,14 @@ class DeskService:
                     finally:
                         with self._state_lock:self._review=None
                 def bind(uid,name):
-                    self.profiles.bind(job['account']['id'],uid,name);self.emit('profiles',None)
+                    pass
                 self.emit('phase','login')
                 result=self.round_backend().run_transfer(job,qr,True,review,self.notify,self.cancelled.is_set,bind)
             except Exception as e:result=dict(state='CANCELLED' if self.cancelled.is_set() and not self.writing else 'STOPPED_WITH_ERROR',score_upload_succeeded=False,score_upload_attempted=self.writing,error_type=type(e).__name__,error=str(e),experiment=False,track_count=len(job['cases']))
             finally:
                 try:
                     if not isinstance(result,dict):result=dict(state='UNKNOWN',score_upload_succeeded=False)
-                    try:result.update(account_alias=job['account']['name'],machine_alias=job['machine']['name'])
+                    try:result.update(account_alias=result.get('official_name') or result.get('user_mask') or '扫码账号',machine_alias=job['machine']['name'])
                     except Exception:pass
                     try:
                         if result.get('score_upload_succeeded'):
@@ -472,8 +472,8 @@ class DeskService:
             from official_game_readonly import local_parameters
             local_parameters();result.append(dict(name='本地通信参数组件与DPAPI缓存',ok=True,path='提取/解密通过；没有发送网络请求，不显示参数原文'))
         except Exception as e:result.append(dict(name='本地通信参数组件与DPAPI缓存',ok=False,path=str(e)))
-        try:self.profiles.selected();result.append(dict(name='所选机台与账号配置',ok=True,path=str(self.profiles.path)))
-        except Exception as e:result.append(dict(name='所选机台与账号配置',ok=False,path=str(e)))
+        try:self.profiles.selected();result.append(dict(name='所选机台配置',ok=True,path=str(self.profiles.path)))
+        except Exception as e:result.append(dict(name='所选机台配置',ok=False,path=str(e)))
         return result
     @rt.synchronized
     def save_game_package(self,value):

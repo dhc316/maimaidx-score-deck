@@ -79,16 +79,16 @@ class AccountToolPage(ctk.CTkFrame):
         self.check_button = th.button(actions, '仅检查联网', self.check_connection, variant='soft', width=122, height=36)
         self.check_button.pack(side='left')
 
-        # Soft-Flat 4-Tile Status Strip
+        # Soft-Flat 3-Tile Status Strip (账号随扫码自动识别，无需提前配置)
         summary = th.soft_panel(head, radius=16, fg=th.SURFACE_TINT)
         summary.grid(row=1, column=0, sticky='ew', padx=20, pady=(0, 16))
-        summary.grid_columnconfigure((0, 1, 2, 3), weight=1)
+        summary.grid_columnconfigure((0, 1, 2), weight=1)
         self.summary_labels = {}
-        for col, (key, caption) in enumerate([('machine', '当前机台'), ('account', '当前账号'), ('resource', '游戏资源'), ('health', '机台联网')]):
+        for col, (key, caption) in enumerate([('machine', '当前机台'), ('resource', '游戏资源'), ('health', '机台联网')]):
             box = ctk.CTkFrame(summary, fg_color='transparent')
             box.grid(row=0, column=col, sticky='nsew', padx=14, pady=10)
             th.label(box, caption, 10, True, th.MUTED).pack(anchor='w')
-            value = th.label(box, '—', 11, True, th.INK, anchor='w', justify='left', wraplength=230)
+            value = th.label(box, '—', 11, True, th.INK, anchor='w', justify='left', wraplength=280)
             value.pack(anchor='w', pady=(3, 0))
             self.summary_labels[key] = value
 
@@ -422,21 +422,13 @@ class AccountToolPage(ctk.CTkFrame):
         if self._closed:
             return
         summary = self.controller.config_summary()
-        machine, account, binding = summary.get('machine') or {}, summary.get('account') or {}, summary.get('binding')
+        machine = summary.get('machine') or {}
         if machine:
             keychip = str(machine.get('keychip') or '')
             suffix = (' · …' + keychip[-4:]) if keychip else ''
             self.summary_labels['machine'].configure(text=str(machine.get('name') or '未命名') + suffix, text_color=th.INK)
         else:
             self.summary_labels['machine'].configure(text='未配置', text_color=th.WARNING)
-        if account:
-            mask = (' · …' + str(binding['user_id'])[-4:]) if binding else ' · 未绑定'
-            if summary.get('binding_error'):
-                self.summary_labels['account'].configure(text=str(account.get('name') or '未命名') + ' · 绑定异常', text_color=th.DANGER)
-            else:
-                self.summary_labels['account'].configure(text=str(account.get('name') or '未命名') + mask, text_color=th.INK)
-        else:
-            self.summary_labels['account'].configure(text='未配置', text_color=th.WARNING)
         package = summary.get('package') or ''
         if package:
             ok_pkg = summary.get('package_ok')
@@ -503,7 +495,7 @@ class AccountToolPage(ctk.CTkFrame):
                 ticket_label = (row.get('ticket_name') or '—') + (f"（#{row.get('ticket_id')}）" if row.get('ticket_id') is not None else '')
             self.history_tree.insert('', 'end', iid=iid, values=(
                 row.get('time', ''),
-                (row.get('account_alias') or '') + ' ' + (row.get('user_mask') or ''),
+                row.get('user_mask') or row.get('account_alias') or '—',
                 row.get('official_name') or '—',
                 ticket_label,
                 state_text.get(row.get('state'), row.get('state') or 'UNKNOWN'),
@@ -834,7 +826,6 @@ class AccountToolPage(ctk.CTkFrame):
         if self._closed or self._qr_window is not None:
             return
         selected = info['selected']
-        account = selected['account']
         machine = selected['machine']
         action = info.get('action') or 'grant_ticket'
         params = info.get('params') or {}
@@ -846,15 +837,18 @@ class AccountToolPage(ctk.CTkFrame):
         self._qr_open = True
         self._update_controls()
         win.title('本人授权 · 只读扫码查询' if is_inspect else ('本人授权 · 扫码读取物品基线' if is_item_write else '本人授权 · 扫码读取票券基线'))
-        win.geometry('660x500')
+        win.geometry('680x530')
         win.transient(self)
         win.grab_set()
         win.configure(fg_color=th.BG)
 
-        th.label(win, '扫描或粘贴新鲜登录码', 21, True).pack(anchor='w', padx=24, pady=(22, 6))
+        card_w = th.card(win, radius=24)
+        card_w.pack(fill='both', expand=True, padx=20, pady=20)
+
+        th.label(card_w, '扫描或粘贴新鲜登录码', 21, True).pack(anchor='w', padx=24, pady=(20, 6))
         store = info.get('store_name') or machine.get('expected_store') or '官服门店待响应'
-        meta = th.card(win, radius=18)
-        meta.pack(fill='x', padx=24, pady=(0, 12))
+        meta = th.soft_panel(card_w, radius=16, fg=th.SURFACE_TINT)
+        meta.pack(fill='x', padx=24, pady=(0, 14))
         if action == 'inspect_mile':
             target_desc = f"目标：只读查询舞里程余额（预览增量 +{params.get('amount', 0)}，不写入）"
         elif action == 'grant_mile':
@@ -872,27 +866,53 @@ class AccountToolPage(ctk.CTkFrame):
             target_desc = f"目标：{ticket['name']}（chargeId {ticket['id']}，{ticket['kind_label']}，creditNum {ticket['price']}）"
         th.label(
             meta,
-            f"账号：{account['name']} {selected.get('account_mask', '')}   ·   机台：{machine['name']} / {store}\n{target_desc}",
+            f"机台：{machine['name']} / {store}（账号随本次二维码自动识别）\n{target_desc}",
             11,
             color=th.INK_SOFT,
             justify='left',
+            wraplength=560,
         ).pack(anchor='w', padx=14, pady=10)
 
-        qr = tk.StringVar()
-        entry = th.entry(win, textvariable=qr, show='•', height=42, placeholder='粘贴 SGWCMAID 开头登录码，或从本机图片读取')
+        th.label(card_w, '登录码内容（直接 Ctrl+V 粘贴 SGWCMAID 开头文本，或点击下方按钮读取）', 11, True, th.INK_SOFT).pack(anchor='w', padx=24, pady=(0, 6))
+        entry = th.entry(
+            card_w,
+            height=44,
+            size=12,
+            radius=14,
+            fg_color='#F8FAFF',
+            border_color=th.BORDER_STRONG,
+            border_width=1.5,
+            placeholder='在此粘贴 SGWCMAID 开头登录码（Ctrl+V），或点击下方按钮读取',
+        )
         entry.pack(fill='x', padx=24)
+
+        def paste_clip():
+            try:
+                text = win.clipboard_get().strip()
+            except tk.TclError:
+                messagebox.showwarning('剪贴板为空', '未读取到剪贴板文本，请先复制 SGWCMAID 登录码。', parent=win)
+                return
+            entry.delete(0, 'end')
+            entry.insert(0, text)
+            entry.focus_set()
 
         def image():
             path = filedialog.askopenfilename(parent=win, title='选择新鲜登录二维码图片', filetypes=[('图片', '*.png *.jpg *.jpeg *.bmp')])
             if path:
                 try:
-                    qr.set(self.controller.decode_qr(path))
+                    decoded = self.controller.decode_qr(path)
+                    entry.delete(0, 'end')
+                    entry.insert(0, decoded)
                 except Exception as error:
                     messagebox.showerror('未读码', str(error), parent=win)
 
-        th.button(win, '从二维码图片读取', image, variant='secondary', width=168).pack(anchor='w', padx=24, pady=10)
+        qr_btns = ctk.CTkFrame(card_w, fg_color='transparent')
+        qr_btns.pack(fill='x', padx=24, pady=10)
+        th.button(qr_btns, '从剪贴板粘贴', paste_clip, variant='soft', width=136, height=36).pack(side='left')
+        th.button(qr_btns, '从二维码图片读取', image, variant='secondary', width=176, height=36).pack(side='left', padx=(8, 0))
+        th.button(qr_btns, '清空', lambda: entry.delete(0, 'end'), variant='subtle', width=76, height=36).pack(side='left', padx=(8, 0))
         th.label(
-            win,
+            card_w,
             '登录码 10 分钟有效；本次只读查询账号物品库存并正常退出，绝不向服务器发送任何写入请求。'
             if is_inspect else
             '登录码 10 分钟有效；原扫码网关为 HTTP，账号接口走 TLS。\n本步仅登录读取当前库存基线，下一步仍需本人确认才会写入。'
@@ -905,7 +925,7 @@ class AccountToolPage(ctk.CTkFrame):
 
         consent = tk.BooleanVar(value=False)
         ctk.CTkCheckBox(
-            win,
+            card_w,
             text='本人授权：正常登录并只读查询账号物品库存（绝不写入）'
             if is_inspect else
             '本人授权：正常登录并读取账号资料与物品库存基线（暂不写入）'
@@ -919,8 +939,8 @@ class AccountToolPage(ctk.CTkFrame):
             checkbox_height=18,
         ).pack(anchor='w', padx=24, pady=8)
 
-        actions = ctk.CTkFrame(win, fg_color='transparent')
-        actions.pack(fill='x', padx=24, pady=(12, 16))
+        actions = ctk.CTkFrame(card_w, fg_color='transparent')
+        actions.pack(fill='x', padx=24, pady=(10, 16))
 
         def close():
             if win is self._qr_window:
@@ -936,8 +956,8 @@ class AccountToolPage(ctk.CTkFrame):
             if not consent.get():
                 messagebox.showwarning('需要本人授权', '请本人勾选授权后再继续。', parent=win)
                 return
-            secret = qr.get().strip()
-            qr.set('')
+            secret = entry.get().strip()
+            entry.delete(0, 'end')
             if not secret:
                 messagebox.showwarning('需要新鲜登录码', '请粘贴登录码或从图片读取。', parent=win)
                 return
@@ -979,7 +999,7 @@ class AccountToolPage(ctk.CTkFrame):
         th.label(win, heading_txt, 21, True).pack(anchor='w', padx=24, pady=(20, 4))
         th.label(
             win,
-            f"{summary.get('account_alias', '')} {summary.get('user_mask', '')} · 官方昵称：{summary.get('official_name', '') or '未返回'}",
+            f"官方昵称：{summary.get('official_name', '') or '未返回'}（{summary.get('user_mask', '')}）",
             12,
             color=th.MUTED,
         ).pack(anchor='w', padx=24, pady=(0, 12))

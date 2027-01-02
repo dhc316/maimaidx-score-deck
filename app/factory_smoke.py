@@ -22,7 +22,7 @@ def run_smoke(app):
         results['no_previous_settings_or_path']=True
         assert not list(rt.HOME.rglob('*.dpapi'))
         results['no_encrypted_personal_files']=True
-        assert app.page=='settings' and not app.account_name.get() and all(not x.get() for x in app.machine_fields.values())
+        assert app.page=='settings' and all(not x.get() for x in app.machine_fields.values())
         results['fresh_setup_ui_blank']=True
         assert all(not v.get() for v in app.fields.values()) and all(not v.get() for v in app.judges.values())
         results['blank_scores_and_judgments']=True
@@ -78,8 +78,8 @@ def run_smoke(app):
             results['resource_path_can_be_saved']=True
             with patch.object(app,'toast'):
                 for k,v in dict(name='Local test cabinet',keychip='00000000000',expected_store='',province='').items():app.machine_fields[k].set(v)
-                app.save_profile('machine');app.account_name.set('Local test account');app.save_profile('account')
-            assert len(r.data['machines'])==len(r.data['accounts'])==1 and r.selected()['expected_user_id'] is None
+                app.save_profile('machine')
+            assert len(r.data['machines'])==1 and r.selected()['expected_user_id'] is None
             results['first_machine_and_account_can_be_added']=True
             results['account_tool_configured_checks']=run_account_configured_smoke(app,capture)
             import official_allnet,official_game_readonly,player_authorization

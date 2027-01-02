@@ -89,15 +89,18 @@ class Storage(Local):
         self.assertIn(other, data['profiles'])
         self.assertEqual(data['version'], 2)
 
-    def test_missing_binding_never_becomes_first_login(self):
+    def test_selected_requires_only_machine_without_account_binding(self):
         reg = ProfileRegistry()
         reg.save_machine('one', 'A63E01E1191')
+        sel = reg.selected()
+        self.assertEqual(sel['machine']['name'], 'one')
+        self.assertIsNone(sel['expected_user_id'])
         account = reg.save_account('user')
         with patch('player_authorization.protect', side_effect=lambda b, **kw: b):
             reg.bind(account['id'], 42, 'original')
             next((rt.DATA/'account-bindings').glob('*.dpapi')).unlink()
-            with self.assertRaises(ValueError):
-                reg.selected()
+            # QR identity is now authoritative; missing legacy binding file must not block selected().
+            self.assertIsNone(reg.selected()['expected_user_id'])
             with self.assertRaises(ValueError):
                 reg.bind(account['id'], 99, 'other')
 

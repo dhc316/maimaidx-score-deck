@@ -601,16 +601,20 @@ def entry(parent, textvariable=None, placeholder='', height=38, size=13, radius=
     kw.setdefault('border_color', INPUT_BG)
     kw.setdefault('border_width', 1)
     kw.setdefault('text_color', INK)
+    idle_fg = kw['fg_color']
+    idle_border = kw['border_color']
+    entry_kw = dict(kw)
+    if textvariable is not None:
+        entry_kw['textvariable'] = textvariable
     widget = ctk.CTkEntry(
         parent,
-        textvariable=textvariable,
         placeholder_text=placeholder,
         height=height,
         font=font(size),
-        **kw,
+        **entry_kw,
     )
     widget.bind('<FocusIn>', lambda _e: widget.configure(border_color=ACCENT, fg_color=SURFACE), add='+')
-    widget.bind('<FocusOut>', lambda _e: widget.configure(border_color=INPUT_BG, fg_color=INPUT_BG), add='+')
+    widget.bind('<FocusOut>', lambda _e: widget.configure(border_color=idle_border, fg_color=idle_fg), add='+')
     return widget
 
 

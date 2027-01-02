@@ -196,7 +196,6 @@ class ProfileRegistry:
     def selected(self):
         with _lock:
             self.reload()
-            account=copy.deepcopy(self.active_account());binding=self.binding(account)
             machine=copy.deepcopy(self.active_machine())
-            if not account or not machine:raise ValueError('请先在设备与设置中添加机台和账号备注')
-            return dict(machine=machine,account=account,expected_user_id=binding['user_id'] if binding else None,account_mask='…'+str(binding['user_id'])[-4:] if binding else '首次扫码绑定')
+            if not machine:raise ValueError('请先在设备与设置中添加机台配置')
+            return dict(machine=machine,account=dict(id='qr-direct',name='扫码账号'),expected_user_id=None,account_mask='随扫码识别')
